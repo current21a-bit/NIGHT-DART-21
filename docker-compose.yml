@@ -1,0 +1,23 @@
+services:
+  night-dart-21:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/data
+      - OUTPUT_DIR=/output
+      - MAX_PROJECT_SPEND_USD=0
+      - MAX_MONTHLY_SPEND_USD=0
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - night-dart-data:/data
+      - night-dart-output:/output
+    restart: unless-stopped
+
+volumes:
+  night-dart-data:
+  night-dart-output:

@@ -1,0 +1,10 @@
+{
+  "name": "NIGHT DART 21",
+  "short_name": "NIGHT DART",
+  "description": "Mobile-first local motion video studio",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d19",
+  "theme_color": "#090d19",
+  "icons": []
+}

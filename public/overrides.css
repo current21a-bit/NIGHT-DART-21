@@ -1,0 +1,22 @@
+.gap-top-small{margin-top:12px}
+.gap-top{margin-top:14px}
+.qc-label{font-size:11px}
+.progress span.progress-0{width:0}
+.progress span.progress-10{width:10%}
+.progress span.progress-20{width:20%}
+.progress span.progress-30{width:30%}
+.progress span.progress-40{width:40%}
+.progress span.progress-50{width:50%}
+.progress span.progress-60{width:60%}
+.progress span.progress-70{width:70%}
+.progress span.progress-80{width:80%}
+.progress span.progress-90{width:90%}
+.progress span.progress-100{width:100%}
+.report-dialog{width:min(720px,calc(100vw - 28px));max-height:85vh;overflow:auto;background:#111827;color:#f4f7fc;border:1px solid #344057;border-radius:12px;padding:22px}
+.report-dialog::backdrop{background:#050811c9}
+.report-dialog form{display:flex;justify-content:flex-end}
+.report-dialog h2{font:600 19px 'Space Grotesk',sans-serif}
+.report-dialog h3{font:600 13px 'Space Grotesk',sans-serif;margin:20px 0 8px}
+.report-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b1220;border:1px solid #243047;border-radius:7px;padding:12px;color:#b8c8dc;font-size:10px;line-height:1.55}
+.report-dialog .note{margin-top:16px}
+.job-thumbnail{width:min(240px,100%);max-height:135px;object-fit:cover;border-radius:8px;border:1px solid #243047;margin-top:12px}

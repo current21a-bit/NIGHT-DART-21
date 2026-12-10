@@ -1,0 +1,15 @@
+{
+  "name": "night-dart-21",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mobile-first animation production command center",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "docker:build": "docker build -t night-dart-21:latest .",
+    "docker:up": "docker compose up -d --build"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
