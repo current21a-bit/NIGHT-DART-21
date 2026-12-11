@@ -129,7 +129,7 @@ concurrency:
 jobs:
   autopilot:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -138,8 +138,11 @@ jobs:
       - name: Install local tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg python3-pil python3-pip fonts-dejavu-core espeak-ng zip unzip
-          python3 -m pip install --break-system-packages edge-tts
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-pil python3-pip fonts-dejavu-core espeak-ng zip unzip
+          python3 -m pip install --break-system-packages --no-cache-dir edge-tts
+
+      - name: Syntax check scripts
+        run: python3 -m py_compile scripts/autopilot_config.py scripts/autopilot_media.py scripts/autopilot_render.py scripts/autopilot.py
 
       - name: Run autopilot script
         env:
@@ -158,16 +161,19 @@ jobs:
         run: python3 scripts/autopilot.py
 
       - name: Pack artifact bundle
+        if: success()
         run: |
+          set -euo pipefail
           cd output/autopilot
           zip -r autopilot-bundle.zip final.mp4 subtitles.srt storyboard.json prompts.txt contact-sheet.jpg visual-qc-report.json
           unzip -tqq autopilot-bundle.zip
           ls -lh autopilot-bundle.zip
 
       - name: Upload autopilot bundle
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v5
         with:
           name: night-dart-autopilot
           path: output/autopilot/autopilot-bundle.zip
+          retention-days: 14
           if-no-files-found: error
