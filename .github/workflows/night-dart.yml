@@ -79,13 +79,27 @@ jobs:
           test -s output/verification/night-dart-test.mp4
           test -s output/verification/thumbnail.jpg
 
+      - name: Generate visual and audio QC evidence
+        run: |
+          node scripts/visual-qc.js \
+            --video output/verification/night-dart-test.mp4 \
+            --output-directory output/verification \
+            --scene-count 1 \
+            --expected-duration 5 \
+            --expected-width 1280 \
+            --expected-height 720 \
+            --expected-frame-rate 24
+
       - name: Create ZIP Package
         run: |
           cd output/verification
           zip -9 night-dart-test-package.zip \
             night-dart-test.mp4 \
             thumbnail.jpg \
-            video-report.json
+            video-report.json \
+            contact-sheet.jpg \
+            audio-report.json \
+            visual-qc-report.json
 
           unzip -t night-dart-test-package.zip
 

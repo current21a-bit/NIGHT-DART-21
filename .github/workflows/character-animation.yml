@@ -45,6 +45,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Set up Node.js for shared production QC
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
       - name: Install free local rendering tools
         run: |
           sudo apt-get update
@@ -73,18 +78,36 @@ jobs:
           seconds = int(os.environ.get("SCENE_SECONDS", "5"))
           if seconds not in (4, 5, 6):
               raise SystemExit("Invalid scene duration.")
+          design_parameters = {
+              "palette": {
+                  "head": "#ebb174", "hair": "#112b3b", "body": "#1c3956",
+                  "scarf": "#22d3ee", "eyes": "#192330"
+              },
+              "proportions": {
+                  "headDiameterPx": 110, "bodyWidthPx": 96, "bodyHeightPx": 160
+              }
+          }
+          motions = [
+              {"motion": "idle and look", "pose": "idle", "expression": "curious"},
+              {"motion": "turn toward light", "pose": "turn", "expression": "curious"},
+              {"motion": "walk cycle", "pose": "walk", "expression": "focused"},
+              {"motion": "celebrate", "pose": "celebrate", "expression": "joyful"}
+          ]
           data = {
               "title": title,
               "character": {
                   "name": character,
                   "design_lock": "same procedural character design in every scene: round warm-amber head, dark teal hair, navy body, cyan scarf, two eyes",
+                  "design_parameters": design_parameters,
                   "production_method": "locally generated procedural 2D character animation; not generative AI"
               },
+              "camera_motion": "gentle per-scene zoom from 1.00x to 1.025x with restrained horizontal drift",
               "scene_seconds": seconds,
               "scene_count": len(scenes),
               "scenes": [
                   {"number": i + 1, "text": text, "duration_seconds": seconds,
-                   "motion": ["idle and look", "turn toward light", "walk cycle", "celebrate"][i]}
+                   **motions[i],
+                   "character_design_parameters": design_parameters}
                   for i, text in enumerate(scenes)
               ]
           }
@@ -95,6 +118,10 @@ jobs:
           with open(base + "/narration-script.txt", "w", encoding="utf-8") as f:
               f.write(title + "\n\n" + "\n\n".join(scenes) + "\n")
           PY
+
+      - name: Plan scene transitions and subtitle timing
+        run: |
+          node scripts/character-timeline.js output/character-animation/storyboard.json
 
       - name: Draw animated character frames and render MP4
         run: |
@@ -107,7 +134,6 @@ jobs:
           data = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
           W, H, FPS = 1280, 720, 12
           font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-          font_big = ImageFont.truetype(font_path, 42)
           font_small = ImageFont.truetype(font_path, 23)
           for si, scene in enumerate(data["scenes"], 1):
               folder = base / f"scene-{si:02d}-frames"
@@ -116,9 +142,13 @@ jobs:
               for frame in range(count):
                   t = frame / FPS
                   phase = 2 * math.pi * t * 1.1
-                  bob = int(7 * math.sin(phase))
+                  bob = int(6 * math.sin(phase) + 2 * math.sin(phase * 2))
                   walk = math.sin(phase * 1.5)
-                  x = 640 + int(28 * math.sin(t * 0.55 + si))
+                  x = 640 + int(24 * math.sin(t * 0.55 + si))
+                  pose = scene["pose"]
+                  expression = scene["expression"]
+                  if pose == "walk":
+                      x += int(18 * walk)
                   y = 410 + bob
                   # Distinct night-to-dawn palette per scene, same character palette throughout.
                   sky = [(13, 22, 48), (17, 32, 58), (19, 42, 62), (45, 58, 82)][si-1]
@@ -149,22 +179,37 @@ jobs:
                   # scarf trailing slightly with movement
                   d.polygon([(x-20, y-70), (x+45+int(8*walk), y-62), (x+82+int(12*walk), y-30),
                              (x+30, y-45)], fill=(34, 211, 238))
-                  # legs with a simple alternating walk cycle
-                  leg = int(22 * walk) if si == 3 else int(5 * math.sin(phase))
+                  # Scene three uses an alternating walk cycle; other scenes idle.
+                  leg = int(22 * walk) if pose == "walk" else int(5 * math.sin(phase))
                   d.line((x-16, y+55, x-28+leg, y+115), fill=(22, 34, 58), width=22)
                   d.line((x+16, y+55, x+28-leg, y+115), fill=(22, 34, 58), width=22)
                   # body
                   d.rounded_rectangle((x-48, y-85, x+48, y+75), radius=30, fill=(28, 57, 86))
-                  # arms move gently
+                  # Pose changes follow the storyboard while preserving the same character proportions.
                   arm = int(18 * math.sin(phase))
-                  d.line((x-42, y-55, x-75, y+5+arm), fill=(28, 57, 86), width=20)
-                  d.line((x+42, y-55, x+75, y+5-arm), fill=(28, 57, 86), width=20)
+                  if pose == "celebrate":
+                      d.line((x-42, y-55, x-82, y-118+arm), fill=(28, 57, 86), width=20)
+                      d.line((x+42, y-55, x+82, y-118-arm), fill=(28, 57, 86), width=20)
+                  else:
+                      d.line((x-42, y-55, x-75, y+5+arm), fill=(28, 57, 86), width=20)
+                      d.line((x+42, y-55, x+75, y+5-arm), fill=(28, 57, 86), width=20)
                   # head and hair
                   d.ellipse((x-55, head_y-55, x+55, head_y+55), fill=(235, 177, 116))
                   d.pieslice((x-58, head_y-62, x+58, head_y+42), 180, 360, fill=(17, 43, 59))
-                  d.ellipse((x-22, head_y-5, x-12, head_y+7), fill=(25, 35, 48))
-                  d.ellipse((x+12, head_y-5, x+22, head_y+7), fill=(25, 35, 48))
-                  d.arc((x-18, head_y+7, x+18, head_y+30), 10, 170, fill=(105, 54, 45), width=3)
+                  gaze = 7 if pose == "turn" else 0
+                  blinking = (t + si * 0.31) % 3.2 < 0.12
+                  if blinking:
+                      d.line((x-22+gaze, head_y+2, x-12+gaze, head_y+2), fill=(25, 35, 48), width=3)
+                      d.line((x+12+gaze, head_y+2, x+22+gaze, head_y+2), fill=(25, 35, 48), width=3)
+                  else:
+                      d.ellipse((x-22+gaze, head_y-5, x-12+gaze, head_y+7), fill=(25, 35, 48))
+                      d.ellipse((x+12+gaze, head_y-5, x+22+gaze, head_y+7), fill=(25, 35, 48))
+                  if expression == "focused":
+                      d.line((x-12, head_y+21, x+12, head_y+21), fill=(105, 54, 45), width=3)
+                  elif expression == "joyful":
+                      d.arc((x-22, head_y+2, x+22, head_y+37), 10, 170, fill=(105, 54, 45), width=4)
+                  else:
+                      d.arc((x-18, head_y+7, x+18, head_y+30), 10, 170, fill=(105, 54, 45), width=3)
                   # scene captions and title
                   d.text((64, 48), data["title"], font=font_small, fill=(165, 220, 238))
                   d.text((64, 585), f"SCENE {si:02d}", font=font_small, fill=(92, 224, 245))
@@ -179,6 +224,14 @@ jobs:
                   if line: lines.append(line)
                   for j, ln in enumerate(lines[:2]):
                       d.text((64, 625+j*30), ln, font=font_small, fill=(245, 248, 252))
+                  # A restrained per-scene zoom and pan adds camera motion without changing output dimensions.
+                  zoom = 1.0 + 0.025 * frame / max(1, count - 1)
+                  scaled = img.resize((round(W * zoom), round(H * zoom)), Image.Resampling.LANCZOS)
+                  left = (scaled.width - W) // 2 + int(8 * math.sin(t * 0.35 + si))
+                  top = (scaled.height - H) // 2 + int(3 * math.sin(t * 0.25))
+                  left = max(0, min(left, scaled.width - W))
+                  top = max(0, min(top, scaled.height - H))
+                  img = scaled.crop((left, top, left + W, top + H))
                   img.save(folder / f"frame-{frame:04d}.png", optimize=True)
               out = base / f"scene-{si:02d}.mp4"
               import subprocess
@@ -190,17 +243,19 @@ jobs:
               ], check=True)
               if not out.exists() or out.stat().st_size < 10000:
                   raise SystemExit(f"Scene {si} render missing or too small.")
-          concat = base / "concat.txt"
-          with concat.open("w", encoding="utf-8") as f:
-              for si in range(1, len(data["scenes"])+1):
-                  f.write(f"file 'scene-{si:02d}.mp4'\n")
-          import subprocess
+          scene_inputs = []
+          for si in range(1, len(data["scenes"])+1):
+              scene_inputs.extend(["-i", str(base / f"scene-{si:02d}.mp4")])
+          output = base / "night-dart-character-animation.mp4"
           subprocess.run([
-              "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-              "-f", "concat", "-safe", "0", "-i", str(concat),
-              "-c", "copy", "-movflags", "+faststart",
-              str(base / "night-dart-character-animation.mp4")
+              "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *scene_inputs,
+              "-filter_complex", data["timeline"]["filter_complex"],
+              "-map", f"[{data['timeline']['output_label']}]",
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+              "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output)
           ], check=True)
+          if not output.is_file() or output.stat().st_size < 20000:
+              raise SystemExit("Final crossfaded MP4 is missing or unexpectedly small.")
           PY
 
       - name: Generate subtitles and technical QC
@@ -214,10 +269,12 @@ jobs:
           def stamp(ms):
               h, r = divmod(ms, 3600000); m, r = divmod(r, 60000); s, ms = divmod(r, 1000)
               return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
-          lines, cursor = [], 0
+          lines = []
           for i, scene in enumerate(data["scenes"], 1):
-              start = cursor; cursor += scene["duration_seconds"] * 1000
-              lines.extend([str(i), f"{stamp(start)} --> {stamp(cursor)}", scene["text"], ""])
+              cue = data["timeline"]["subtitle_cues"][i - 1]
+              start = round(cue["start_seconds"] * 1000)
+              end = round(cue["end_seconds"] * 1000)
+              lines.extend([str(i), f"{stamp(start)} --> {stamp(end)}", scene["text"], ""])
           (base / "subtitles.srt").write_text("\n".join(lines), encoding="utf-8")
           PY
           ffprobe -v error \
@@ -230,7 +287,7 @@ jobs:
           report = json.loads((base / "video-report.json").read_text(encoding="utf-8"))
           streams = report.get("streams", [])
           video = next((x for x in streams if x.get("codec_type") == "video"), None)
-          expected = story["scene_count"] * story["scene_seconds"]
+          expected = story["expected_duration_seconds"]
           actual = float(report.get("format", {}).get("duration", 0))
           size = int(report.get("format", {}).get("size", 0))
           errors = []
@@ -240,16 +297,20 @@ jobs:
               if video.get("codec_name") != "h264": errors.append("Codec mismatch")
               if (video.get("width"), video.get("height")) != (1280, 720): errors.append("Resolution mismatch")
               if video.get("pix_fmt") != "yuv420p": errors.append("Pixel format mismatch")
-          if abs(actual - expected) > 1.0: errors.append("Duration mismatch")
+          tolerance = max(0.5, expected * 0.05)
+          if abs(actual - expected) > tolerance: errors.append("Duration mismatch")
           if size < 20000: errors.append("MP4 unexpectedly small")
           if not (base / "subtitles.srt").is_file(): errors.append("Subtitle missing")
           result = {
               "status": "PASS" if not errors else "FAILED",
               "production_method": story["character"]["production_method"],
               "character_design_lock": story["character"]["design_lock"],
+              "camera_motion": story["camera_motion"],
               "scene_count": story["scene_count"],
+              "transition_seconds": story["transition_seconds"],
               "expected_duration_seconds": expected,
               "actual_duration_seconds": round(actual, 2),
+              "duration_tolerance_seconds": round(tolerance, 3),
               "file_size_bytes": size,
               "errors": errors
           }
@@ -259,11 +320,42 @@ jobs:
           PY
           ffmpeg -v error -i "$BASE/night-dart-character-animation.mp4" -f null -
 
+      - name: Generate visual and audio QC evidence
+        run: |
+          set -euo pipefail
+          BASE="output/character-animation"
+          SCENE_COUNT="$(python3 -c 'import json; print(json.load(open("output/character-animation/storyboard.json"))["scene_count"])')"
+          EXPECTED_DURATION="$(python3 -c 'import json; print(json.load(open("output/character-animation/storyboard.json"))["expected_duration_seconds"])')"
+          node scripts/visual-qc.js \
+            --video "$BASE/night-dart-character-animation.mp4" \
+            --output-directory "$BASE" \
+            --scene-count "$SCENE_COUNT" \
+            --expected-duration "$EXPECTED_DURATION" \
+            --expected-width 1280 \
+            --expected-height 720 \
+            --expected-frame-rate 12 \
+            --subtitle "$BASE/subtitles.srt" \
+            --character-storyboard "$BASE/storyboard.json"
+
       - name: Package character animation
         run: |
           set -euo pipefail
           cd output
-          zip -r NIGHT-DART-21-CHARACTER-ANIMATION.zip character-animation
+          ffmpeg -hide_banner -loglevel error -y \
+            -ss 1 -i character-animation/night-dart-character-animation.mp4 \
+            -frames:v 1 -q:v 2 character-animation/thumbnail.jpg
+          test -s character-animation/thumbnail.jpg
+          zip -9 NIGHT-DART-21-CHARACTER-ANIMATION.zip \
+            character-animation/night-dart-character-animation.mp4 \
+            character-animation/thumbnail.jpg \
+            character-animation/subtitles.srt \
+            character-animation/storyboard.json \
+            character-animation/narration-script.txt \
+            character-animation/video-report.json \
+            character-animation/quality-report.json \
+            character-animation/contact-sheet.jpg \
+            character-animation/audio-report.json \
+            character-animation/visual-qc-report.json
           unzip -t NIGHT-DART-21-CHARACTER-ANIMATION.zip
 
       - name: Upload character animation artifact
@@ -275,5 +367,9 @@ jobs:
             output/character-animation/night-dart-character-animation.mp4
             output/character-animation/subtitles.srt
             output/character-animation/storyboard.json
+            output/character-animation/thumbnail.jpg
             output/character-animation/quality-report.json
+            output/character-animation/contact-sheet.jpg
+            output/character-animation/audio-report.json
+            output/character-animation/visual-qc-report.json
           retention-days: 3

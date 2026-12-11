@@ -6,6 +6,7 @@ const { spawn, execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { URL } = require("node:url");
 const { makeZip } = require("./src/zip");
+const { runVisualQc } = require("./src/visual-qc");
 
 const execFileAsync = promisify(execFile);
 const ROOT = __dirname;
@@ -204,22 +205,44 @@ async function renderVideo(job) {
   const thumbnail = path.join(OUTPUT_DIR, `${job.id}-thumbnail.jpg`);
   await execFileAsync(FFMPEG, ["-y", "-ss", "1", "-i", output, "-frames:v", "1", "-q:v", "2", thumbnail], { timeout: 15000 }).catch(() => {});
   updateJob(job.id, { status: "quality_check", progress: 78, currentStep: "Memeriksa file dan metadata video" });
-  const { stdout } = await execFileAsync(tools.ffprobePath, ["-v", "error", "-show_entries",
-    "format=duration,format_name:stream=codec_name,codec_type,width,height,r_frame_rate", "-of", "json", output], { timeout: 15000 });
-  const metadata = JSON.parse(stdout);
-  const video = metadata.streams?.find((stream) => stream.codec_type === "video");
-  const audio = metadata.streams?.find((stream) => stream.codec_type === "audio");
-  const checks = [
-    { name: "MP4 terbaca oleh ffprobe", passed: metadata.format?.format_name?.includes("mp4") },
-    { name: "Codec video H.264", passed: video?.codec_name === "h264" },
-    { name: "Codec audio AAC", passed: audio?.codec_name === "aac" },
-    { name: "Resolusi sesuai rasio yang dipilih", passed: video?.width === width && video?.height === height },
-    { name: "Durasi tersedia", passed: Number(metadata.format?.duration) >= job.durationSeconds * 0.95 }
-  ];
-  const qc = { status: checks.every((check) => check.passed) ? "PASS" : "FAILED", checks, metadata };
-  if (qc.status !== "PASS") throw new Error("QC gagal: output tidak memenuhi pemeriksaan format, codec, ukuran, atau durasi.");
+  const qcDirectory = path.join(OUTPUT_DIR, "qc", job.id);
+  fs.mkdirSync(qcDirectory, { recursive: true, mode: 0o700 });
+  const subtitleFile = `qc/${job.id}/subtitles.vtt`;
+  fs.writeFileSync(path.join(OUTPUT_DIR, subtitleFile), buildSubtitleVtt(job));
+  const { visualReport, audioReport, metadata } = await runVisualQc({
+    videoPath: output,
+    outputDirectory: qcDirectory,
+    ffmpegPath: FFMPEG,
+    ffprobePath: tools.ffprobePath,
+    videoFile: path.basename(output),
+    sceneCount: job.scenes.length,
+    sceneCountSource: "rendered job storyboard",
+    expectedDurationSeconds: job.durationSeconds,
+    expectedWidth: width,
+    expectedHeight: height,
+    expectedFrameRate: 24,
+    subtitlePath: path.join(OUTPUT_DIR, subtitleFile)
+  });
+  const qc = {
+    status: visualReport.status,
+    checks: visualReport.checks,
+    metadata,
+    warnings: visualReport.warnings,
+    failures: visualReport.failures,
+    visualReport,
+    audioReport
+  };
+  if (qc.status === "FAIL") {
+    throw new Error(`QC gagal: ${visualReport.failures.join(" ")}`);
+  }
   const completed = updateJob(job.id, { status: "completed", progress: 100, currentStep: "Selesai",
-    output: `${job.id}.mp4`, thumbnail: `${job.id}-thumbnail.jpg`, qc, videoType: "Animated motion-card (typography and moving graphic line), not AI-generated footage or character animation.",
+    output: `${job.id}.mp4`, thumbnail: `${job.id}-thumbnail.jpg`, qc,
+    visualQcReport: visualReport, audioReport,
+    visualQcReportFile: `qc/${job.id}/visual-qc-report.json`,
+    audioReportFile: `qc/${job.id}/audio-report.json`,
+    contactSheet: `qc/${job.id}/contact-sheet.jpg`,
+    subtitleFile,
+    videoType: "Animated motion-card (typography and moving graphic line), not AI-generated footage or character animation.",
     publishedReadiness: "UPLOAD WITH WARNINGS", monetization: [
       "Tidak ada generasi AI atau aset pihak ketiga digunakan pada video.",
       "Output ini adalah motion-card sederhana dengan audio AAC hening; bukan animasi karakter profesional.",
@@ -269,26 +292,16 @@ async function startJob(input) {
 }
 
 async function providerHealth() {
-  const result = {};
-  if (process.env.OPENAI_API_KEY) {
-    try {
-      const response = await fetch("https://api.openai.com/v1/models", {
-        headers: { authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, signal: AbortSignal.timeout(8000)
-      });
-      result.openai = { configured: true, reachable: response.ok, status: response.status,
-        message: response.ok ? "Model list dapat diakses; tidak ada generasi atau biaya inferensi." : "Provider menolak pemeriksaan kredensial." };
-    } catch { result.openai = { configured: true, reachable: false, message: "Health check gagal/timeout; detail disembunyikan." }; }
-  } else result.openai = { configured: false, reachable: false, message: "Secret OPENAI_API_KEY belum dikonfigurasi." };
-  if (process.env.GEMINI_API_KEY) {
-    try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`, {
-        signal: AbortSignal.timeout(8000)
-      });
-      result.gemini = { configured: true, reachable: response.ok, status: response.status,
-        message: response.ok ? "Model list dapat diakses; tidak ada generasi atau biaya inferensi." : "Provider menolak pemeriksaan kredensial." };
-    } catch { result.gemini = { configured: true, reachable: false, message: "Health check gagal/timeout; detail disembunyikan." }; }
-  } else result.gemini = { configured: false, reachable: false, message: "Secret GEMINI_API_KEY belum dikonfigurasi." };
-  return result;
+  const disabled = (configured) => ({
+    configured,
+    reachable: false,
+    enabled: false,
+    message: "Remote provider calls are disabled by the hard $0 API-cost policy."
+  });
+  return {
+    openai: disabled(Boolean(process.env.OPENAI_API_KEY)),
+    gemini: disabled(Boolean(process.env.GEMINI_API_KEY))
+  };
 }
 
 function loadUsage() {
@@ -326,67 +339,43 @@ function monthLimit() {
   return Number(process.env.MAX_MONTHLY_SPEND_USD || 0);
 }
 
-async function paidTextPlan({ provider, idea, approved, projectLimitUsd }) {
-  if (!approved) throw Object.assign(new Error("Persetujuan berbayar diperlukan sebelum provider dipanggil."), { status: 402 });
-  const monthCeiling = monthLimit();
-  if (monthCeiling <= 0) throw Object.assign(new Error("Tidak ada anggaran bulanan berbayar yang dikonfigurasi."), { status: 402 });
-  const projectCeiling = Math.max(0, Number(projectLimitUsd) || 0);
-  if (projectCeiling <= 0) throw Object.assign(new Error("Batas biaya proyek harus lebih besar dari nol untuk penggunaan berbayar."), { status: 402 });
-  if (MAX_PROJECT_SPEND_USD <= 0 || projectCeiling > MAX_PROJECT_SPEND_USD) {
-    throw Object.assign(new Error("Batas proyek melampaui MAX_PROJECT_SPEND_USD server."), { status: 402 });
-  }
-  if (monthlySpend() >= monthCeiling) {
-    throw Object.assign(new Error("Batas biaya bulanan telah terlampaui."), { status: 402 });
-  }
-  const estimatedUsd = 0.02;
-  if (estimatedUsd > projectCeiling || monthlySpend() + estimatedUsd > monthCeiling) {
-    throw Object.assign(new Error("Estimasi panggilan melampaui batas biaya yang tersisa."), { status: 402 });
-  }
-  const prompt = `Buat rencana 3 adegan untuk: ${safeText(idea, 500)}. Balas hanya JSON: {"title":"","scenes":[{"title":"","subtitle":"","duration":""}]}`;
-  let response;
-  if (provider === "openai") {
-    if (!process.env.OPENAI_API_KEY) throw Object.assign(new Error("OPENAI_API_KEY belum dikonfigurasi."), { status: 424 });
-    response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-      body: JSON.stringify({ model: "gpt-4o-mini", messages: [{ role: "user", content: prompt }], max_tokens: 500 }),
-      signal: AbortSignal.timeout(30000)
-    });
-  } else if (provider === "gemini") {
-    if (!process.env.GEMINI_API_KEY) throw Object.assign(new Error("GEMINI_API_KEY belum dikonfigurasi."), { status: 424 });
-    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-      signal: AbortSignal.timeout(30000)
-    });
-  } else {
-    throw Object.assign(new Error("Provider tidak didukung."), { status: 400 });
-  }
-  const data = await response.json();
-  if (!response.ok) {
-    recordUsage({ provider, action: "text_plan", estimatedUsd, actualUsd: 0, status: "provider_error", httpStatus: response.status });
-    throw Object.assign(new Error(`Provider menolak permintaan; pekerjaan disimpan. Status ${response.status}.`), { status: 502 });
-  }
-  const text = provider === "openai"
-    ? data.choices?.[0]?.message?.content || ""
-    : data.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("") || "";
-  let plan;
-  try { plan = JSON.parse(text.replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim()); }
-  catch { plan = { title: safeText(idea, 100), scenes: [], raw: text.slice(0, 2000) }; }
-  const actualUsd = Math.max(0, (data.usage?.total_tokens || 0) * 0.00000015);
-  recordUsage({ provider, action: "text_plan", estimatedUsd, actualUsd, status: "completed", httpStatus: 200 });
-  return { provider, approved: true, estimatedUsd, actualUsd, plan, monthlySpendUsd: monthlySpend() };
+function localTextPlan({ provider, idea }) {
+  const title = safeText(idea, 100);
+  const scenes = makeScenes(title, 12).map((scene, index) => ({
+    title: scene.title,
+    subtitle: scene.subtitle,
+    duration: scene.duration,
+    scene: index + 1
+  }));
+  recordUsage({
+    provider: "local",
+    action: "procedural_text_plan",
+    estimatedUsd: 0,
+    actualUsd: 0,
+    status: "completed"
+  });
+  return {
+    provider: "local-procedural",
+    remoteProviderRequested: Boolean(provider && provider !== "local"),
+    approved: false,
+    estimatedUsd: 0,
+    actualUsd: 0,
+    plan: { title, scenes },
+    monthlySpendUsd: monthlySpend(),
+    note: "Deterministic local scene plan; no AI provider was contacted."
+  };
 }
 
 function safeJob(id) {
   return jobs.find((job) => job.id === id);
 }
 function formatTimestamp(seconds) {
-  const minutes = Math.floor(seconds / 60);
+  const totalMinutes = Math.floor(seconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
   const secs = Math.floor(seconds % 60);
   const millis = Math.round((seconds - Math.floor(seconds)) * 1000);
-  return `${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
 }
 function buildPlatformMetadata(job, platform) {
   const vertical = job.aspectRatio === "9:16";
@@ -402,18 +391,41 @@ function buildPlatformMetadata(job, platform) {
     `Monetization: UPLOAD WITH WARNINGS`
   ].join("\n");
 }
-async function packageJob(job) {
-  const mp4Path = path.join(OUTPUT_DIR, job.output);
+function buildSubtitleVtt(job) {
   const subtitles = job.scenes.map((scene, index) =>
     `${index + 1}\n${formatTimestamp(index * (job.durationSeconds / job.scenes.length))} --> ${formatTimestamp((index + 1) * (job.durationSeconds / job.scenes.length))}\n${scene.title} — ${scene.subtitle}\n`
   ).join("\n");
+  return `WEBVTT\n\n${subtitles.replace(/^\d+\n/gm, "")}`;
+}
+async function packageJob(job) {
+  const mp4Path = path.join(OUTPUT_DIR, job.output);
+  if (!job.output || !fs.existsSync(mp4Path) || !fs.statSync(mp4Path).isFile() || fs.statSync(mp4Path).size === 0) {
+    throw new Error("File MP4 produksi wajib tidak tersedia atau kosong.");
+  }
+  const contactSheetPath = path.join(OUTPUT_DIR, job.contactSheet || "");
+  if (!fs.existsSync(contactSheetPath) || !fs.statSync(contactSheetPath).isFile() || fs.statSync(contactSheetPath).size === 0) {
+    throw new Error("Contact sheet wajib tidak tersedia atau kosong.");
+  }
+  const visualReportPath = path.join(OUTPUT_DIR, job.visualQcReportFile || "");
+  const audioReportPath = path.join(OUTPUT_DIR, job.audioReportFile || "");
+  const subtitlePath = path.join(OUTPUT_DIR, job.subtitleFile || "");
+  const requiredEvidence = [visualReportPath, audioReportPath, subtitlePath];
+  if (requiredEvidence.some((file) => !fs.existsSync(file) || !fs.statSync(file).isFile() || fs.statSync(file).size === 0)) {
+    throw new Error("Berkas laporan QC atau subtitle wajib tidak tersedia atau kosong.");
+  }
   const entries = [{ name: "production-report.json", data: Buffer.from(JSON.stringify({
     id: job.id, idea: job.idea, type: job.videoType, qc: job.qc,
     rightsLedger: job.rightsLedger, publishingPackage: job.publishingPackage,
     monetization: job.monetization, characterLedger: job.characterLedger,
     estimatedCostUsd: 0, costLedger: job.costLedger
   }, null, 2)) },
-  { name: "subtitles.vtt", data: Buffer.from(`WEBVTT\n\n${subtitles.replace(/^\d+\n/gm, "")}`) },
+  { name: "storyboard.json", data: Buffer.from(JSON.stringify({
+    title: job.publishingPackage.title, sceneCount: job.scenes.length, durationSeconds: job.durationSeconds,
+    productionMethod: job.videoType, scenes: job.scenes
+  }, null, 2)) },
+  { name: "visual-qc-report.json", data: fs.readFileSync(visualReportPath) },
+  { name: "audio-report.json", data: fs.readFileSync(audioReportPath) },
+  { name: "subtitles.vtt", data: fs.readFileSync(subtitlePath) },
   { name: "metadata/title.txt", data: Buffer.from(job.publishingPackage.title) },
   { name: "metadata/description.txt", data: Buffer.from(job.publishingPackage.description) },
   { name: "metadata/hashtags.txt", data: Buffer.from(job.publishingPackage.hashtags.join(" ")) },
@@ -425,9 +437,12 @@ async function packageJob(job) {
   { name: "publishing/x.txt", data: Buffer.from(buildPlatformMetadata(job, "X")) },
   { name: "publishing/pinterest.txt", data: Buffer.from(buildPlatformMetadata(job, "Pinterest")) },
   { name: "publishing/linkedin.txt", data: Buffer.from(buildPlatformMetadata(job, "LinkedIn")) }];
-  if (fs.existsSync(mp4Path)) entries.unshift({ name: "video.mp4", data: fs.readFileSync(mp4Path) });
+  entries.unshift({ name: "video.mp4", data: fs.readFileSync(mp4Path) });
+  entries.push({ name: "contact-sheet.jpg", data: fs.readFileSync(contactSheetPath) });
   const thumbnailPath = path.join(OUTPUT_DIR, job.thumbnail || "");
-  if (job.thumbnail && fs.existsSync(thumbnailPath)) entries.push({ name: "thumbnail.jpg", data: fs.readFileSync(thumbnailPath) });
+  if (job.thumbnail && fs.existsSync(thumbnailPath) && fs.statSync(thumbnailPath).size > 0) {
+    entries.push({ name: "thumbnail.jpg", data: fs.readFileSync(thumbnailPath) });
+  }
   return makeZip(entries);
 }
 
@@ -436,16 +451,17 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname === "/api/status") {
     const tools = await mediaTools();
     return json(res, 200, { app: "NIGHT DART 21", version: "0.2.0", ready: true, costGuard: { defaultMaxUsd: 0, projectMaxUsd: MAX_PROJECT_SPEND_USD, monthlyLimitUsd: monthLimit(), monthlySpendUsd: monthlySpend(), paidGenerationEnabled: false },
-      tools: { ffmpeg: tools.ffmpeg, ffprobe: tools.ffprobe }, providerPolicy: "No provider generation without a separately implemented and consented workflow." });
+      tools: { ffmpeg: tools.ffmpeg, ffprobe: tools.ffprobe }, providerPolicy: "Remote provider calls disabled; local procedural fallback only.", remoteProviderCallsEnabled: false });
   }
   if (req.method === "GET" && url.pathname === "/api/providers") return json(res, 200, await providerHealth());
   if (req.method === "GET" && url.pathname === "/api/provider-registry") return json(res, 200, {
     paidGenerationEnabled: false,
+    remoteProviderCallsEnabled: false,
     providers: [
-      { id: "openai", reasoning: "Available when OPENAI_API_KEY is configured", generation: "Disabled - no approved media endpoint adapter",
-        health: "model-list only", fallback: "Local FFmpeg renderer" },
-      { id: "gemini", reasoning: "Available when GEMINI_API_KEY is configured", generation: "Disabled - no approved media endpoint adapter",
-        health: "model-list only", fallback: "Local FFmpeg renderer" }
+      { id: "openai", reasoning: "Remote use disabled by hard $0 policy", generation: "Disabled",
+        health: "local configuration status only; no network request", fallback: "Local procedural planner and FFmpeg renderer" },
+      { id: "gemini", reasoning: "Remote use disabled until free quota can be verified safely", generation: "Disabled",
+        health: "local configuration status only; no network request", fallback: "Local procedural planner and FFmpeg renderer" }
     ],
     retryPolicy: { attempts: 1, backoffMs: 2000, reason: "Local retry is available; provider retry is not invoked" }
   });
@@ -488,11 +504,9 @@ async function handleApi(req, res, url) {
   }
   if (req.method === "POST" && url.pathname === "/api/ai/plan") {
     const body = await readBody(req);
-    const result = await paidTextPlan({
+    const result = localTextPlan({
       provider: safeText(body.provider, 20).toLowerCase(),
-      idea: safeText(body.idea, 500),
-      approved: body.approved === true,
-      projectLimitUsd: body.projectLimitUsd
+      idea: safeText(body.idea, 500)
     });
     return json(res, 200, result);
   }
@@ -547,22 +561,48 @@ async function handleApi(req, res, url) {
       "content-disposition": `inline; filename="${asset.name.replace(/"/g, "")}"`, "x-content-type-options": "nosniff" });
     return res.end(fs.readFileSync(file));
   }
-  const fileMatch = url.pathname.match(/^\/api\/jobs\/([0-9a-f-]+)\/(video|package|thumbnail)$/i);
+  const fileMatch = url.pathname.match(/^\/api\/jobs\/([0-9a-f-]+)\/(video|package|thumbnail|contact-sheet|visual-report|audio-report)$/i);
   if (req.method === "GET" && fileMatch) {
     const job = safeJob(fileMatch[1]);
     if (!job) return json(res, 404, { error: "Proyek tidak ditemukan." });
     if (job.status !== "completed") return json(res, 409, { error: "File belum tersedia.", status: job.status });
     const kind = fileMatch[2];
     const isPackage = kind === "package";
-    const isThumbnail = kind === "thumbnail";
-    if (isThumbnail && (!job.thumbnail || !fs.existsSync(path.join(OUTPUT_DIR, job.thumbnail)))) {
-      return json(res, 404, { error: "Thumbnail belum tersedia." });
+    const fileProperties = {
+      thumbnail: { property: "thumbnail", type: "image/jpeg", extension: "jpg", disposition: "inline", notFound: "Thumbnail belum tersedia." },
+      "contact-sheet": { property: "contactSheet", type: "image/jpeg", extension: "jpg", disposition: "inline", notFound: "Bukti QC belum tersedia." },
+      "visual-report": { property: "visualQcReportFile", type: "application/json; charset=utf-8", extension: "json", disposition: "attachment", notFound: "Bukti QC belum tersedia." },
+      "audio-report": { property: "audioReportFile", type: "application/json; charset=utf-8", extension: "json", disposition: "attachment", notFound: "Bukti QC belum tersedia." }
+    };
+    const fileInfo = fileProperties[kind];
+    let file;
+    if (fileInfo) {
+      const relativePath = job[fileInfo.property];
+      if (typeof relativePath !== "string" || !relativePath) {
+        return json(res, 404, { error: fileInfo.notFound });
+      }
+      const resolvedPath = path.resolve(OUTPUT_DIR, relativePath);
+      if (!resolvedPath.startsWith(`${OUTPUT_DIR}${path.sep}`) || !fs.existsSync(resolvedPath)) {
+        return json(res, 404, { error: fileInfo.notFound });
+      }
+      const fileStat = fs.statSync(resolvedPath);
+      if (!fileStat.isFile() || fileStat.size === 0) return json(res, 404, { error: fileInfo.notFound });
+      file = fs.readFileSync(resolvedPath);
+    } else if (isPackage) {
+      file = await packageJob(job);
+    } else {
+      const videoPath = path.join(OUTPUT_DIR, job.output || "");
+      if (!job.output || !fs.existsSync(videoPath) || !fs.statSync(videoPath).isFile()) {
+        return json(res, 404, { error: "Video belum tersedia." });
+      }
+      file = fs.readFileSync(videoPath);
     }
-    const file = isPackage ? await packageJob(job) : isThumbnail
-      ? fs.readFileSync(path.join(OUTPUT_DIR, job.thumbnail))
-      : fs.readFileSync(path.join(OUTPUT_DIR, job.output));
-    res.writeHead(200, { "content-type": isPackage ? "application/zip" : isThumbnail ? "image/jpeg" : "video/mp4",
-      "content-length": file.length, "content-disposition": `${isThumbnail ? "inline" : "attachment"}; filename="night-dart-${job.id}.${isPackage ? "zip" : isThumbnail ? "jpg" : "mp4"}`,
+    const extension = isPackage ? "zip" : fileInfo?.extension || (kind === "thumbnail" ? "jpg" : "mp4");
+    const contentType = isPackage ? "application/zip" : fileInfo?.type ||
+      (kind === "thumbnail" ? "image/jpeg" : "video/mp4");
+    const disposition = fileInfo?.disposition || (kind === "thumbnail" ? "inline" : "attachment");
+    res.writeHead(200, { "content-type": contentType,
+      "content-length": file.length, "content-disposition": `${disposition}; filename="night-dart-${job.id}.${extension}"`,
       "x-content-type-options": "nosniff" });
     return res.end(file);
   }
