@@ -147,7 +147,7 @@ jobs:
           python3 -m pip install --break-system-packages --no-cache-dir edge-tts
 
       - name: Syntax check scripts
-        run: python3 -m py_compile scripts/autopilot_config.py scripts/autopilot_media.py scripts/autopilot_stage.py scripts/autopilot_render.py scripts/autopilot.py
+        run: python3 -m py_compile scripts/autopilot_config.py scripts/autopilot_media.py scripts/autopilot_assets.py scripts/autopilot_stage.py scripts/autopilot_render.py scripts/autopilot.py
 
       - name: Run autopilot script
         env:
