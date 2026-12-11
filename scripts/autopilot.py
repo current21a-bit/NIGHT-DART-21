@@ -17,7 +17,7 @@ clean = lambda s, n: re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 .,!?()&'=:_-]", ""
 
 PRESETS = {
     "fakta_unik": {
-        "rule": "Buka dengan fakta mengejutkan, bongkar sebab tersembunyi, beri contoh kontras, tutup dengan pengamatan ringan.",
+        "rule": "Buka dengan fakta mengejutkan, bongkar sebab tersembunyi, beri contoh visual kontras, tutup dengan pengamatan ringan.",
         "setting": "bustling Indonesian street corner at dusk, warm practical lamps, lived-in props",
     },
     "health_talk": {
@@ -143,7 +143,7 @@ def resolve_character(choice, preset_name, topic_text):
         return "maskot_benda"
     if preset_name == "kuliner_nusantara" or any(k in t for k in ("sate", "soto", "bakso", "mie", "nasgor", "bumbu", "kopi")):
         return "koki_gerobak"
-    if preset_name == "misteri_kota" or preset_name == "sejarah_kilat":
+    if preset_name in ("misteri_kota", "sejarah_kilat"):
         return "detektif_malam"
     if preset_name == "health_talk" or any(k in t for k in ("tidur", "gula", "lambung", "jantung", "obat")):
         return "dokter_santai"
@@ -222,7 +222,7 @@ def post_json(url, payload, timeout):
 
 
 fallback_pool = [
-{"vo": f"Pernah kepikiran soal {short_topic}?", "visual": f"establishing shot about {short_topic}"},
+    {"vo": f"Pernah kepikiran soal {short_topic}?", "visual": f"establishing shot about {short_topic}"},
 {"vo": "Sekilas sepele, padahal ada hitungannya.", "visual": "medium shot showing hidden detail"},
 {"vo": "Bagian kecil ini sering kelewat mata.", "visual": "close-up highlighting contrast and lighting"},
 {"vo": "Begitu polanya kebaca, rasanya masuk akal.", "visual": "over-the-shoulder view revealing cause and effect"},
@@ -313,21 +313,6 @@ if not b64:
 raise RuntimeError("Response gambar kosong")
 raw_img = Image.open(io.BytesIO(base64.b64decode(b64)))
 fit_canvas(raw_img).save(out_path)
-async def edge_tts_save(text, voice_spec, out_mp3):
-import edge_tts
-voice_name, rate, pitch = voice_spec
-await edge_tts.Communicate(text, voice_name, rate=rate, pitch=pitch).save(str(out_mp3))
-def synthesize_voice(text, idx):
-mp3_path = base / f"v-{idx:02d}.mp3"
-wav_raw = base / f"v-{idx:02d}-raw.wav"
-try:
-asyncio.run(edge_tts_save(text, VOICES[voice_key], mp3_path))
-return mp3_path, f"edge-tts:{voice_key}"
-except Exception:
-subprocess.run(["espeak-ng", "-v", "id", "-s", "158", "-p", "38", "-w", str(wav_raw), text], check=True)
-return wav_raw, "espeak-ng-fallback"
-def probe_duration(media_path):
-info = json.loads(
 subprocess.check_output(
 ["ffprobe", "-v", "error", "-show_format", "-of", "json", str(media_path)],
 text=True,
@@ -376,7 +361,8 @@ prompt_lines.append(f"SCENE {i:02d}\nVO: {sc['vo']}\nPROMPT: {sc['visual']}\nSOU
 raw_audio, engine_used = synthesize_voice(sc["vo"], i)
 tts_engines.add(engine_used)
 spoken_dur = probe_duration(raw_audio)
-step_dur = round(max(float(min_sec), spoken_dur + 0.35), 2)clip_dur = round(step_dur + (xfade if i < len(scenes) else 0.0), 2)
+step_dur = round(max(float(min_sec), spoken_dur + 0.35), 2)
+clip_dur = round(step_dur + (xfade if i < len(scenes) else 0.0), 2)
 clip_durs.append(clip_dur)
 pad_w = base / f"v-{i:02d}.wav"
 subprocess.run([
@@ -420,6 +406,14 @@ subprocess.run([
 "-filter_complex", ";".join(filters),
 "-map", cur, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(base / "video.mp4"),
 ], check=True)
+srt_path = base / "subtitles.srt"
+(base / "concat-a.txt").write_text("".join(f"file '{v.name}'\n" for v in voices), encoding="utf-8")
+srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
+(base / "prompts.txt").write_text("\n".join(prompt_lines), encoding="utf-8")
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(base / "concat-a.txt"), "-c", "copy", str(base / "voice.wav")], check=True)
+total_dur = probe_duration(base / "video.mp4")
+fade_start = max(0.0, total_dur - 0.5)
+burn_sub = all(src not in ("local_card", "local_card_fallback") for src in image_sources)
 sub_style = "FontName=DejaVu Sans,FontSize=15,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Shadow=0,Alignment=2,MarginV=52"
 video_args = (
 ["-vf", f"subtitles={srt_path.as_posix()}:force_style='{sub_style}'", "-c:v", "libx264", "-pix_fmt", "yuv420p"]
@@ -437,7 +431,12 @@ subprocess.run([
 "-vf", f"fps={len(scenes)}/{total_dur:.3f},scale=320:-1,tile={len(scenes)}x1",
 "-frames:v", "1", str(base / "contact-sheet.jpg"),
 ], check=True)
-probe = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(base / "final.mp4")], text=True))
+probe = json.loads(
+subprocess.check_output(
+["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(base / "final.mp4")],
+text=True,
+)
+)
 v_stream = next((s for s in probe.get("streams", []) if s.get("codec_type") == "video"), None)
 a_stream = next((s for s in probe.get("streams", []) if s.get("codec_type") == "audio"), None)
 failures = [m for ok, m in [(bool(v_stream), "video stream hilang"), (bool(a_stream), "audio stream hilang")] if not ok]
@@ -472,4 +471,3 @@ qc = {
 (base / "visual-qc-report.json").write_text(json.dumps(qc, indent=2, ensure_ascii=False), encoding="utf-8")
 if failures:
 raise SystemExit("; ".join(failures))
-
