@@ -1,0 +1,55 @@
+name: NIGHT DART 21 - System Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: night-dart-production
+  cancel-in-progress: false
+
+jobs:
+  test-system:
+    name: Test Production Engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Download Repository
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-freefont-ttf
+
+      - name: Check Node.js
+        run: node --version
+
+      - name: Check FFmpeg
+        run: |
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Test NIGHT DART 21
+        run: npm test
+
+      - name: Save Available Production Files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: night-dart-21-output
+          path: output/
+          if-no-files-found: ignore
+          retention-days: 3
