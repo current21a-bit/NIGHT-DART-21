@@ -3,6 +3,20 @@ name: NIGHT DART 21 - Autopilot Studio
 on:
   workflow_dispatch:
     inputs:
+      video_format:
+        description: "Format produksi"
+        required: true
+        type: choice
+        options:
+          - "semua"
+          - "animatic"
+          - "episodik"
+        default: "semua"
+      episode_tag:
+        description: "Label episode (mis. EP01, EP02)"
+        required: false
+        type: string
+        default: "EP01"
       preset:
         description: "Jenis cerita (otomatis pilih latar)"
         required: true
@@ -137,6 +151,8 @@ jobs:
 
       - name: Run autopilot script
         env:
+          VIDEO_FORMAT: ${{ inputs.video_format }}
+          EPISODE_TAG: ${{ inputs.episode_tag }}
           PRESET: ${{ inputs.preset }}
           VISUAL_STYLE: ${{ inputs.visual_style }}
           CHARACTER_TYPE: ${{ inputs.character_type }}
@@ -155,7 +171,7 @@ jobs:
         run: |
           set -euo pipefail
           cd output/autopilot
-          zip -r autopilot-bundle.zip final.mp4 subtitles.srt storyboard.json prompts.txt publish-pack.txt contact-sheet.jpg visual-qc-report.json
+          zip -r autopilot-bundle.zip final.mp4 voice.wav subtitles.srt storyboard.json prompts.txt publish-pack.txt contact-sheet.jpg visual-qc-report.json $( [ -d i2v-kit ] && echo i2v-kit )
           unzip -tqq autopilot-bundle.zip
           ls -lh autopilot-bundle.zip
 
