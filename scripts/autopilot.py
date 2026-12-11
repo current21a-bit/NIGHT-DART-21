@@ -1,4 +1,3 @@
-import base64
 import json
 import os
 import re
@@ -15,7 +14,6 @@ short_topic = topic[:56].rstrip(" .,!?")
 char_lock = clean(os.environ.get("CHAR_LOCK", ""), 220)
 ratio = os.environ.get("RATIO", "9:16")
 sec = int(os.environ.get("SEC", "5"))
-use_ai_images = os.environ.get("USE_AI_IMAGES", "true") == "true"
 api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
 W, H = (720, 1280) if ratio == "9:16" else (1280, 720)
@@ -23,7 +21,6 @@ FPS = 24
 API_HOST = "generativelanguage" + ".googleapis.com"
 API_BASE = "https://" + API_HOST + "/v1beta/models"
 TEXT_MODEL = "gemini-3.5-flash-lite"
-IMAGE_MODEL = "gemini-3.1-flash-image"
 
 def read_err(err):
     if isinstance(err, urllib.error.HTTPError):
@@ -45,8 +42,8 @@ if api_key:
         url = f"{API_BASE}/{TEXT_MODEL}:generateContent"
         prompt = (
             f"Buat JSON array berisi tepat 4 objek untuk video pendek tentang: {topic}. "
-            f"Tiap objek wajib punya key 'vo' (bahasa Indonesia santai maksimal 10 kata) "
-            f"dan 'visual' (bahasa Inggris, tanpa teks di gambar, memakai gaya: {char_lock}). "
+            f"Tiap objek wajib punya key 'vo' (bahasa Indonesia ngobrol santai, 6-9 kata, hook kuat di item 1) "
+            f"dan 'visual' (bahasa Inggris, tanpa teks di gambar, gaya: {char_lock}). "
             f"Balas JSON murni saja."
         )
         body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
@@ -68,54 +65,36 @@ if api_key:
     except Exception as err:
         last_text_err = read_err(err)
 
-last_img_err = None if api_key else "GEMINI_API_KEY kosong"
-
-def try_gemini_image(prompt_text, out_path):
-    global last_img_err
-    if not (api_key and use_ai_images):
-        return False
-    try:
-        url = f"{API_BASE}/{IMAGE_MODEL}:generateContent"
-        body = json.dumps({
-            "contents": [{"parts": [{"text": f"{prompt_text}. No text, no watermark."}]}],
-            "generationConfig": {
-                "responseModalities": ["IMAGE"],
-                "imageConfig": {"aspectRatio": ratio},
-            },
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-        )
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        parts = payload.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-        for part in parts:
-            inline = part.get("inlineData") or part.get("inline_data")
-            if inline and inline.get("data"):
-                out_path.write_bytes(base64.b64decode(inline["data"]))
-                return out_path.exists() and out_path.stat().st_size > 0
-        last_img_err = "Respons tidak berisi inlineData gambar"
-        return False
-    except Exception as err:
-        last_img_err = read_err(err)
-        return False
-
 base = Path("output/autopilot")
 base.mkdir(parents=True, exist_ok=True)
-font_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 44 if ratio == "9:16" else 50)
-font_sm = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
+font_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 46 if ratio == "9:16" else 52)
+font_md = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 22)
+font_sm = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 19)
 
-def make_fallback_card(idx, vo_text, out_path):
-    img = Image.new("RGB", (W, H), (12, 18, 34))
+palettes = [
+    ((11, 18, 36), (22, 42, 74), (34, 211, 238)),
+    ((15, 23, 42), (34, 48, 78), (251, 191, 36)),
+    ((17, 24, 39), (38, 44, 68), (52, 211, 153)),
+    ((22, 26, 48), (52, 58, 86), (244, 114, 182)),
+]
+
+def make_card(idx, vo_text, out_path):
+    top_c, bot_c, accent = palettes[(idx - 1) % len(palettes)]
+    img = Image.new("RGB", (W, H), top_c)
     d = ImageDraw.Draw(img)
-    d.rectangle((0, 0, W, 10), fill=(34, 211, 238))
-    d.text((48, 42), f"NIGHT DART 21 | Scene {idx}/4", fill=(148, 163, 184), font=font_sm)
-    y = int(H * 0.34)
-    for line in textwrap.wrap(vo_text, width=18 if ratio == "9:16" else 28)[:5]:
+    for row in range(0, H, 4):
+        mix = row / H
+        col = tuple(int(top_c[k] * (1 - mix) + bot_c[k] * mix) for k in range(3))
+        d.line((0, row, W, row + 3), fill=col, width=4)
+    d.ellipse((W - 260, -90, W + 90, 260), fill=bot_c)
+    d.rectangle((48, 56, 140, 64), fill=accent)
+    d.text((48, 82), f"SCENE 0{idx} / 04", fill=accent, font=font_md)
+    d.text((48, 114), short_topic[:42], fill=(148, 163, 184), font=font_sm)
+    y = int(H * 0.36)
+    for line in textwrap.wrap(vo_text, width=17 if ratio == "9:16" else 26)[:5]:
         d.text((52, y), line, fill=(241, 245, 249), font=font_lg)
-        y += 62
+        y += 66
+    d.rectangle((48, H - 150, W - 48, H - 146), fill=accent)
     img.save(out_path)
 
 def fmt_srt(t):
@@ -125,16 +104,14 @@ def fmt_srt(t):
     s, ms = divmod(ms, 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-clips, voices, srt_lines, visual_sources = [], [], [], []
+clips, voices, srt_lines, prompt_lines = [], [], [], []
+xfade = 0.25
 cursor = 0.0
 
 for i, sc in enumerate(scenes, 1):
     still = base / f"scene-{i:02d}.png"
-    if try_gemini_image(sc["visual"], still):
-        visual_sources.append(IMAGE_MODEL)
-    else:
-        make_fallback_card(i, sc["vo"], still)
-        visual_sources.append("local_procedural_fallback")
+    make_card(i, sc["vo"], still)
+    prompt_lines.append(f"SCENE 0{i}\nVO: {sc['vo']}\nPROMPT: {sc['visual']}\n")
 
     clip = base / f"scene-{i:02d}.mp4"
     total_f = sec * FPS
@@ -159,17 +136,36 @@ for i, sc in enumerate(scenes, 1):
         "-t", str(sec), "-ar", "44100", "-ac", "1", str(pad_w),
     ], check=True)
     voices.append(pad_w)
-    srt_lines.append(f"{i}\n{fmt_srt(cursor)} --> {fmt_srt(cursor + sec)}\n{sc['vo']}\n")
-    cursor += sec
 
-(base / "concat-v.txt").write_text("".join(f"file '{c.name}'\n" for c in clips), encoding="utf-8")
+    step_dur = sec - xfade if i < len(scenes) else sec
+    srt_lines.append(f"{i}\n{fmt_srt(cursor)} --> {fmt_srt(cursor + step_dur)}\n{sc['vo']}\n")
+    cursor += step_dur
+
+v_inputs = [arg for c in clips for arg in ("-i", str(c))]
+filters = []
+cur = "[0:v]"
+offset = float(sec) - xfade
+for idx in range(1, len(clips)):
+    out = f"[v{idx}]"
+    filters.append(f"{cur}[{idx}:v]xfade=transition=fade:duration={xfade}:offset={offset:.3f}{out}")
+    cur = out
+    offset += float(sec) - xfade
+
+subprocess.run([
+    "ffmpeg", "-y", "-v", "error", *v_inputs,
+    "-filter_complex", ";".join(filters),
+    "-map", cur, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(base / "video.mp4"),
+], check=True)
+
 (base / "concat-a.txt").write_text("".join(f"file '{v.name}'\n" for v in voices), encoding="utf-8")
 (base / "subtitles.srt").write_text("\n".join(srt_lines), encoding="utf-8")
-
-total_dur = sec * len(scenes)
-fade_start = max(0.0, total_dur - 0.6)
-subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(base / "concat-v.txt"), "-c", "copy", str(base / "video.mp4")], check=True)
+(base / "prompts.txt").write_text("\n".join(prompt_lines), encoding="utf-8")
 subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(base / "concat-a.txt"), "-c", "copy", str(base / "voice.wav")], check=True)
+
+probe_v = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_format", "-of", "json", str(base / "video.mp4")], text=True))
+total_dur = float(probe_v["format"]["duration"])
+fade_start = max(0.0, total_dur - 0.6)
+
 subprocess.run([
     "ffmpeg", "-y", "-v", "error", "-i", str(base / "video.mp4"), "-i", str(base / "voice.wav"),
     "-f", "lavfi", "-i", "sine=frequency=146.83:sample_rate=44100",
@@ -198,12 +194,10 @@ qc = {
     "contact_sheet_status": "PASS" if (base / "contact-sheet.jpg").exists() else "FAIL",
     "audio_status": "PASS" if a_stream else "NO_AUDIO_TRACK",
     "gemini_key_present": bool(api_key),
-    "api_base": API_BASE,
     "script_source": script_source,
-    "visual_sources": visual_sources,
+    "visual_method": "local procedural renderer; not generative AI",
     "last_text_error": last_text_err,
-    "last_image_error": last_img_err,
-    "warnings": ["Suara masih espeak-ng; ganti dengan rekaman HP bila perlu."],
+    "warnings": ["Suara espeak-ng bersifat sintetis; mute dan rekam di HP bila perlu."],
     "failures": failures,
     "conclusion": "FAIL" if failures else "WARNING",
 }
