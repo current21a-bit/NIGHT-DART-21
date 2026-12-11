@@ -20,7 +20,7 @@ on:
           - "psikologi_harian"
         default: "fakta_unik"
       visual_style:
-        description: "Tampilan visual"
+        description: "Tampilan visual & gaya panggung"
         required: true
         type: choice
         options:
@@ -48,7 +48,7 @@ on:
           - "detektif_malam"
         default: "auto"
       motion_style:
-        description: "Gerak kamera"
+        description: "Gerak kamera (saat pakai gambar AI/lokal)"
         required: true
         type: choice
         options:
@@ -101,17 +101,8 @@ on:
           - "9:16"
           - "16:9"
         default: "9:16"
-      seconds_per_scene:
-        description: "Durasi minimal per adegan (detik)"
-        required: true
-        type: choice
-        options:
-          - "4"
-          - "5"
-          - "6"
-        default: "5"
       use_ai_images:
-        description: "Coba gambar via API key (fallback lokal jika gagal)"
+        description: "Coba gambar via API key (fallback karakter animasi)"
         required: true
         type: choice
         options:
@@ -142,7 +133,7 @@ jobs:
           python3 -m pip install --break-system-packages --no-cache-dir edge-tts
 
       - name: Syntax check scripts
-        run: python3 -m py_compile scripts/autopilot_config.py scripts/autopilot_media.py scripts/autopilot_render.py scripts/autopilot.py
+        run: python3 -m py_compile scripts/autopilot_config.py scripts/autopilot_media.py scripts/autopilot_stage.py scripts/autopilot_render.py scripts/autopilot.py
 
       - name: Run autopilot script
         env:
@@ -155,7 +146,6 @@ jobs:
           TOPIC: ${{ inputs.topic }}
           CHAR_LOCK: ${{ inputs.character_lock }}
           RATIO: ${{ inputs.aspect_ratio }}
-          SEC: ${{ inputs.seconds_per_scene }}
           USE_AI_IMAGES: ${{ inputs.use_ai_images }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python3 scripts/autopilot.py
@@ -165,7 +155,7 @@ jobs:
         run: |
           set -euo pipefail
           cd output/autopilot
-          zip -r autopilot-bundle.zip final.mp4 subtitles.srt storyboard.json prompts.txt contact-sheet.jpg visual-qc-report.json
+          zip -r autopilot-bundle.zip final.mp4 subtitles.srt storyboard.json prompts.txt publish-pack.txt contact-sheet.jpg visual-qc-report.json
           unzip -tqq autopilot-bundle.zip
           ls -lh autopilot-bundle.zip
 
