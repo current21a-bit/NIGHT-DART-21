@@ -30,8 +30,8 @@ def _publish_pack(ctx):
     twist = ctx["scenes"][-1]["vo"]
     tag = f"#{r['preset'].replace('_', '')}"
     return "\n".join([
-        f"TOPIK: {ctx['topic']}",
-        f"SERI: {r['preset']} | KARAKTER: {r['character']} | SUARA: {r['voice']}",
+        f"TOPIK: {ctx['topic']} ({ctx.get('episode_tag', 'EP01')})",
+        f"FORMAT: {ctx.get('video_format', 'semua')} | SERI: {r['preset']} | KARAKTER: {r['character']} | SUARA: {r['voice']}",
         "",
         "[YOUTUBE SHORTS]",
         f"Judul: {ctx['topic'][:72]}",
@@ -48,6 +48,31 @@ def _publish_pack(ctx):
         "- Ganti fakta meragukan dan tambah 1 sudut pandang sendiri.",
         "- Aktifkan label konten AI di platform bila visual tampak realistis.",
     ]) + "\n"
+
+def _write_i2v_kit(base, clips, image_sources, clip_durs, ctx):
+    kit = base / "i2v-kit"
+    kit.mkdir(parents=True, exist_ok=True)
+    shots = []
+    for idx, (sc, cdur, src, clip_path) in enumerate(zip(ctx["scenes"], clip_durs, image_sources, clips), 1):
+        still = base / f"scene-{idx:02d}.png"
+        keyframe = f"scene-{idx:02d}.png"
+        if still.exists():
+            (kit / keyframe).write_bytes(still.read_bytes())
+        else:
+            keyframe = f"scene-{idx:02d}-frame.jpg"
+            _run(["ffmpeg", "-y", "-v", "error", "-i", str(clip_path), "-frames:v", "1", "-q:v", "2", str(kit / keyframe)])
+        shots.append({
+            "scene": idx,
+            "episode": ctx.get("episode_tag") or "EP01",
+            "shot": sc.get("shot", "medium"),
+            "mood": sc.get("mood", "jelas"),
+            "target_seconds": round(cdur, 2),
+            "keyframe": keyframe,
+            "source": src,
+            "i2v_prompt": f"{sc['visual']}, {sc.get('shot', 'medium')} shot, subtle natural motion, keep character consistent, no text",
+            "vo": sc["vo"],
+        })
+    (kit / "shot-list.json").write_text(json.dumps(shots, indent=2, ensure_ascii=False), encoding="utf-8")
 
 def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx):
     xfade = 0.25
@@ -70,6 +95,8 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
     concat_path.write_text("".join(f"file '{v.name}'\n" for v in voices), encoding="utf-8")
     srt_path.write_text(_chunk_srt(ctx["scenes"], clip_durs, xfade), encoding="utf-8")
     (base / "prompts.txt").write_text("\n".join(prompt_lines), encoding="utf-8")
+    if ctx.get("video_format", "semua") in ("episodik", "semua"):
+        _write_i2v_kit(base, clips, image_sources, clip_durs, ctx)
     (base / "publish-pack.txt").write_text(_publish_pack(ctx), encoding="utf-8")
     _run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_path), "-c", "copy", str(voice_path)])
 
@@ -100,6 +127,8 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
     failures = [m for ok, m in [(bool(v_stream), "video stream hilang"), (bool(a_stream), "audio stream hilang")] if not ok]
     qc = {
         "video_file": "final.mp4",
+        "video_format": ctx.get("video_format", "semua"),
+        "episode_tag": ctx.get("episode_tag", "EP01"),
         "recipe": ctx["recipe"],
         "resolution": f"{v_stream['width']}x{v_stream['height']}" if v_stream else None,
         "frame_rate": v_stream.get("avg_frame_rate") if v_stream else None,
