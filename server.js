@@ -561,22 +561,48 @@ async function handleApi(req, res, url) {
       "content-disposition": `inline; filename="${asset.name.replace(/"/g, "")}"`, "x-content-type-options": "nosniff" });
     return res.end(fs.readFileSync(file));
   }
-  const fileMatch = url.pathname.match(/^\/api\/jobs\/([0-9a-f-]+)\/(video|package|thumbnail)$/i);
+  const fileMatch = url.pathname.match(/^\/api\/jobs\/([0-9a-f-]+)\/(video|package|thumbnail|contact-sheet|visual-report|audio-report)$/i);
   if (req.method === "GET" && fileMatch) {
     const job = safeJob(fileMatch[1]);
     if (!job) return json(res, 404, { error: "Proyek tidak ditemukan." });
     if (job.status !== "completed") return json(res, 409, { error: "File belum tersedia.", status: job.status });
     const kind = fileMatch[2];
     const isPackage = kind === "package";
-    const isThumbnail = kind === "thumbnail";
-    if (isThumbnail && (!job.thumbnail || !fs.existsSync(path.join(OUTPUT_DIR, job.thumbnail)))) {
-      return json(res, 404, { error: "Thumbnail belum tersedia." });
+    const fileProperties = {
+      thumbnail: { property: "thumbnail", type: "image/jpeg", extension: "jpg", disposition: "inline", notFound: "Thumbnail belum tersedia." },
+      "contact-sheet": { property: "contactSheet", type: "image/jpeg", extension: "jpg", disposition: "inline", notFound: "Bukti QC belum tersedia." },
+      "visual-report": { property: "visualQcReportFile", type: "application/json; charset=utf-8", extension: "json", disposition: "attachment", notFound: "Bukti QC belum tersedia." },
+      "audio-report": { property: "audioReportFile", type: "application/json; charset=utf-8", extension: "json", disposition: "attachment", notFound: "Bukti QC belum tersedia." }
+    };
+    const fileInfo = fileProperties[kind];
+    let file;
+    if (fileInfo) {
+      const relativePath = job[fileInfo.property];
+      if (typeof relativePath !== "string" || !relativePath) {
+        return json(res, 404, { error: fileInfo.notFound });
+      }
+      const resolvedPath = path.resolve(OUTPUT_DIR, relativePath);
+      if (!resolvedPath.startsWith(`${OUTPUT_DIR}${path.sep}`) || !fs.existsSync(resolvedPath)) {
+        return json(res, 404, { error: fileInfo.notFound });
+      }
+      const fileStat = fs.statSync(resolvedPath);
+      if (!fileStat.isFile() || fileStat.size === 0) return json(res, 404, { error: fileInfo.notFound });
+      file = fs.readFileSync(resolvedPath);
+    } else if (isPackage) {
+      file = await packageJob(job);
+    } else {
+      const videoPath = path.join(OUTPUT_DIR, job.output || "");
+      if (!job.output || !fs.existsSync(videoPath) || !fs.statSync(videoPath).isFile()) {
+        return json(res, 404, { error: "Video belum tersedia." });
+      }
+      file = fs.readFileSync(videoPath);
     }
-    const file = isPackage ? await packageJob(job) : isThumbnail
-      ? fs.readFileSync(path.join(OUTPUT_DIR, job.thumbnail))
-      : fs.readFileSync(path.join(OUTPUT_DIR, job.output));
-    res.writeHead(200, { "content-type": isPackage ? "application/zip" : isThumbnail ? "image/jpeg" : "video/mp4",
-      "content-length": file.length, "content-disposition": `${isThumbnail ? "inline" : "attachment"}; filename="night-dart-${job.id}.${isPackage ? "zip" : isThumbnail ? "jpg" : "mp4"}`,
+    const extension = isPackage ? "zip" : fileInfo?.extension || (kind === "thumbnail" ? "jpg" : "mp4");
+    const contentType = isPackage ? "application/zip" : fileInfo?.type ||
+      (kind === "thumbnail" ? "image/jpeg" : "video/mp4");
+    const disposition = fileInfo?.disposition || (kind === "thumbnail" ? "inline" : "attachment");
+    res.writeHead(200, { "content-type": contentType,
+      "content-length": file.length, "content-disposition": `${disposition}; filename="night-dart-${job.id}.${extension}"`,
       "x-content-type-options": "nosniff" });
     return res.end(file);
   }

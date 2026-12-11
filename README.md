@@ -52,7 +52,7 @@ API key OpenAI/Gemini tidak diperlukan dan sengaja tidak dibaca atau dikirim. Se
 
 - `GET /api/status`, `/api/catalog`, `/api/providers`, `/api/jobs`
 - `POST /api/jobs` JSON: `{ "idea": "...", "engine": "Cinematic", "aspectRatio": "16:9", "durationSeconds": 12 }`
-- `GET /api/jobs/:id`; file `GET /api/jobs/:id/video` atau `/package`
+- `GET /api/jobs/:id`; file `GET /api/jobs/:id/video`, `/thumbnail`, `/package`, `/contact-sheet`, `/visual-report`, atau `/audio-report`
 
 Jalankan `npm test` untuk tes ZIP, QC, dan smoke test API. Tes API yang merender video otomatis dilewati bila FFmpeg atau ffprobe tidak tersedia; Workflow GitHub Actions memasang alat tersebut agar regression render tetap dijalankan. Provider test tidak mengirim API key ke browser; jika key dikonfigurasi, health endpoint menghubungi endpoint daftar model tanpa menjalankan generasi.
 

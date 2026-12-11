@@ -118,6 +118,20 @@ test("API is available and refuses invalid or undersized production ideas", {
     const videoResponse = await fetch(`http://127.0.0.1:${port}/api/jobs/${job.id}/video`);
     assert.equal(videoResponse.status, 200);
     assert.equal(videoResponse.headers.get("content-type"), "video/mp4");
+    const contactSheetResponse = await fetch(`http://127.0.0.1:${port}/api/jobs/${job.id}/contact-sheet`);
+    assert.equal(contactSheetResponse.status, 200);
+    assert.equal(contactSheetResponse.headers.get("content-type"), "image/jpeg");
+    assert.match(contactSheetResponse.headers.get("content-disposition"), /^inline;/);
+    assert.ok((await contactSheetResponse.arrayBuffer()).byteLength > 0);
+    for (const [kind, expectedStatus] of [["visual-report", "WARNING"], ["audio-report", "WARNING"]]) {
+      const reportResponse = await fetch(`http://127.0.0.1:${port}/api/jobs/${job.id}/${kind}`);
+      assert.equal(reportResponse.status, 200);
+      assert.match(reportResponse.headers.get("content-type"), /^application\/json/);
+      assert.match(reportResponse.headers.get("content-disposition"), /^attachment;/);
+      assert.equal(JSON.parse(await reportResponse.text()).status, expectedStatus);
+    }
+    const missingEvidence = await fetch(`http://127.0.0.1:${port}/api/jobs/${job.id}/unknown-report`);
+    assert.equal(missingEvidence.status, 404);
     const packageResponse = await fetch(`http://127.0.0.1:${port}/api/jobs/${job.id}/package`);
     assert.equal(packageResponse.status, 200);
     const archive = Buffer.from(await packageResponse.arrayBuffer());

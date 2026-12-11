@@ -87,7 +87,15 @@ function projectCard(job) {
       : job.status === "failed"
         ? `<button class="small-button" data-action="retry" data-action-job="${esc(job.id)}">Ulangi</button>`
         : "";
-  return `<article class="card project"><div class="project-head"><div><h3>${esc(job.idea)}</h3><span class="job-meta">${esc(job.engine)} · ${esc(job.resolution || "720p")} · ${esc(job.aspectRatio)} · ${shortDate(job.createdAt)}</span></div><span class="status ${esc(job.status)}">${statusLabel(job.status)}</span></div><div class="progress"><span class="progress-${progress}"></span></div><div class="muted">${esc(job.currentStep || "")} · ${Number(job.progress)||0}% · provider $0.00</div>${result}${job.status === "completed" ? `${job.thumbnail ? `<img class="job-thumbnail" src="/api/jobs/${encodeURIComponent(job.id)}/thumbnail" alt="Thumbnail proyek">` : ""}<video controls preload="metadata" playsinline src="/api/jobs/${encodeURIComponent(job.id)}/video"></video>` : ""}<div class="actions">${controls}${job.status === "completed" ? `<a class="small-button" href="/api/jobs/${encodeURIComponent(job.id)}/video">Download MP4</a><a class="small-button" href="/api/jobs/${encodeURIComponent(job.id)}/thumbnail">Download thumbnail</a><a class="small-button" href="/api/jobs/${encodeURIComponent(job.id)}/package">Download ZIP</a><button class="small-button" data-job="${esc(job.id)}">Laporan publishing & monetisasi</button>` : ""}</div></article>`;
+  const projectId = encodeURIComponent(job.id);
+  const contactSheet = job.contactSheet
+    ? `<a href="/api/jobs/${projectId}/contact-sheet" aria-label="Buka contact sheet proyek"><img class="job-contact-sheet" src="/api/jobs/${projectId}/contact-sheet" alt="Contact sheet hasil QC"></a>`
+    : "";
+  const qcReports = [
+    job.visualQcReportFile && `<a class="small-button" href="/api/jobs/${projectId}/visual-report">Laporan visual QC</a>`,
+    job.audioReportFile && `<a class="small-button" href="/api/jobs/${projectId}/audio-report">Laporan audio QC</a>`
+  ].filter(Boolean).join("");
+  return `<article class="card project"><div class="project-head"><div><h3>${esc(job.idea)}</h3><span class="job-meta">${esc(job.engine)} · ${esc(job.resolution || "720p")} · ${esc(job.aspectRatio)} · ${shortDate(job.createdAt)}</span></div><span class="status ${esc(job.status)}">${statusLabel(job.status)}</span></div><div class="progress"><span class="progress-${progress}"></span></div><div class="muted">${esc(job.currentStep || "")} · ${Number(job.progress)||0}% · provider $0.00</div>${result}${job.status === "completed" ? `${job.thumbnail ? `<img class="job-thumbnail" src="/api/jobs/${projectId}/thumbnail" alt="Thumbnail proyek">` : ""}${contactSheet}<video controls preload="metadata" playsinline src="/api/jobs/${projectId}/video"></video>` : ""}<div class="actions">${controls}${job.status === "completed" ? `<a class="small-button" href="/api/jobs/${projectId}/video">Download MP4</a><a class="small-button" href="/api/jobs/${projectId}/thumbnail">Download thumbnail</a><a class="small-button" href="/api/jobs/${projectId}/package">Download ZIP</a>${qcReports}<button class="small-button" data-job="${esc(job.id)}">Laporan publishing & monetisasi</button>` : ""}</div></article>`;
 }
 function render() {
   const panel = document.querySelector(".nav-item.active")?.dataset.panel || "command";
