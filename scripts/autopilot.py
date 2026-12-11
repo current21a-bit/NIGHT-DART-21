@@ -22,6 +22,8 @@ W, H = (720, 1280) if ratio == "9:16" else (1280, 720)
 FPS = 24
 API_HOST = "generativelanguage" + ".googleapis.com"
 API_BASE = "https://" + API_HOST + "/v1beta/models"
+TEXT_MODEL = "gemini-3.5-flash-lite"
+IMAGE_MODEL = "gemini-3.1-flash-image"
 
 def read_err(err):
     if isinstance(err, urllib.error.HTTPError):
@@ -40,7 +42,7 @@ last_text_err = None if api_key else "GEMINI_API_KEY kosong"
 
 if api_key:
     try:
-        url = f"{API_BASE}/gemini-2.5-flash:generateContent"
+        url = f"{API_BASE}/{TEXT_MODEL}:generateContent"
         prompt = (
             f"Buat JSON array berisi tepat 4 objek untuk video pendek tentang: {topic}. "
             f"Tiap objek wajib punya key 'vo' (bahasa Indonesia santai maksimal 10 kata) "
@@ -62,21 +64,24 @@ if api_key:
             cand = [{"vo": clean(x.get("vo", ""), 110), "visual": clean(x.get("visual", ""), 260)} for x in parsed]
             if all(c["vo"] and c["visual"] for c in cand):
                 scenes = cand
-                script_source = "gemini_api_text"
+                script_source = TEXT_MODEL
     except Exception as err:
         last_text_err = read_err(err)
 
 last_img_err = None if api_key else "GEMINI_API_KEY kosong"
 
-def try_imagen(prompt_text, out_path):
+def try_gemini_image(prompt_text, out_path):
     global last_img_err
     if not (api_key and use_ai_images):
         return False
     try:
-        url = f"{API_BASE}/imagen-4.0-generate-001:predict"
+        url = f"{API_BASE}/{IMAGE_MODEL}:generateContent"
         body = json.dumps({
-            "instances": [{"prompt": f"{prompt_text}. No text, no watermark."}],
-            "parameters": {"sampleCount": 1, "aspectRatio": ratio},
+            "contents": [{"parts": [{"text": f"{prompt_text}. No text, no watermark."}]}],
+            "generationConfig": {
+                "responseModalities": ["IMAGE"],
+                "imageConfig": {"aspectRatio": ratio},
+            },
         }).encode("utf-8")
         req = urllib.request.Request(
             url,
@@ -85,9 +90,14 @@ def try_imagen(prompt_text, out_path):
         )
         with urllib.request.urlopen(req, timeout=45) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
-        b64 = payload["predictions"][0]["bytesBase64Encoded"]
-        out_path.write_bytes(base64.b64decode(b64))
-        return out_path.exists() and out_path.stat().st_size > 0
+        parts = payload.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        for part in parts:
+            inline = part.get("inlineData") or part.get("inline_data")
+            if inline and inline.get("data"):
+                out_path.write_bytes(base64.b64decode(inline["data"]))
+                return out_path.exists() and out_path.stat().st_size > 0
+        last_img_err = "Respons tidak berisi inlineData gambar"
+        return False
     except Exception as err:
         last_img_err = read_err(err)
         return False
@@ -120,8 +130,8 @@ cursor = 0.0
 
 for i, sc in enumerate(scenes, 1):
     still = base / f"scene-{i:02d}.png"
-    if try_imagen(sc["visual"], still):
-        visual_sources.append("gemini_api_image")
+    if try_gemini_image(sc["visual"], still):
+        visual_sources.append(IMAGE_MODEL)
     else:
         make_fallback_card(i, sc["vo"], still)
         visual_sources.append("local_procedural_fallback")
