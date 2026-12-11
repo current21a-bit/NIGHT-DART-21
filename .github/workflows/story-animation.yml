@@ -41,6 +41,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Set up Node.js for shared production QC
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
       - name: Install local rendering tools
         run: |
           sudo apt-get update
@@ -217,6 +222,22 @@ jobs:
           PY
           ffmpeg -v error -i "$BASE/night-dart-story-animation.mp4" -f null -
 
+      - name: Generate visual and audio QC evidence
+        run: |
+          set -euo pipefail
+          BASE="output/story-animation"
+          SCENE_COUNT="$(python3 -c 'import json; print(json.load(open("output/story-animation/storyboard.json"))["scene_count"])')"
+          EXPECTED_DURATION="$(python3 -c 'import json; d=json.load(open("output/story-animation/storyboard.json")); print(d["scene_count"] * d["scene_seconds"])')"
+          node scripts/visual-qc.js \
+            --video "$BASE/night-dart-story-animation.mp4" \
+            --output-directory "$BASE" \
+            --scene-count "$SCENE_COUNT" \
+            --expected-duration "$EXPECTED_DURATION" \
+            --expected-width 1280 \
+            --expected-height 720 \
+            --expected-frame-rate 30 \
+            --subtitle "$BASE/subtitles.srt"
+
       - name: Package story animation
         run: |
           set -euo pipefail
@@ -234,4 +255,7 @@ jobs:
             output/story-animation/subtitles.srt
             output/story-animation/storyboard.json
             output/story-animation/quality-report.json
+            output/story-animation/contact-sheet.jpg
+            output/story-animation/audio-report.json
+            output/story-animation/visual-qc-report.json
           retention-days: 3

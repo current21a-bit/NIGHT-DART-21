@@ -103,15 +103,23 @@ jobs:
         run: |
           set -euo pipefail
           TITLE="$(cat output/production/title.txt)"
-          cat > output/production/subtitles.srt <<EOF
-          1
-          00:00:00,000 --> 00:00:04,000
-          ${TITLE}
-
-          2
-          00:00:04,000 --> 00:00:08,000
-          NIGHT DART 21
-          EOF
+          DURATION="$DURATION" TITLE="$TITLE" python3 - <<'PY'
+          import os
+          duration_ms = int(os.environ["DURATION"]) * 1000
+          midpoint = duration_ms // 2
+          def stamp(value):
+              hours, remainder = divmod(value, 3600000)
+              minutes, remainder = divmod(remainder, 60000)
+              seconds, milliseconds = divmod(remainder, 1000)
+              return f"{hours:02d}:{minutes:02d}:{seconds:02d},{milliseconds:03d}"
+          cues = [
+              ("1", 0, midpoint, os.environ["TITLE"]),
+              ("2", midpoint, duration_ms, "NIGHT DART 21")
+          ]
+          with open("output/production/subtitles.srt", "w", encoding="utf-8") as subtitle:
+              for number, start, end, text in cues:
+                  subtitle.write(f"{number}\n{stamp(start)} --> {stamp(end)}\n{text}\n\n")
+          PY
           ffprobe -v error -show_entries format=duration,size:stream=codec_name,codec_type,width,height,r_frame_rate,pix_fmt \
             -of json output/production/night-dart-motion.mp4 > output/production/video-report.json
 
@@ -140,6 +148,20 @@ jobs:
 
           ffmpeg -v error -i output/production/night-dart-motion.mp4 -f null -
 
+      - name: Generate visual and audio QC evidence
+        env:
+          DURATION: ${{ steps.brief.outputs.duration }}
+        run: |
+          node scripts/visual-qc.js \
+            --video output/production/night-dart-motion.mp4 \
+            --output-directory output/production \
+            --scene-count 1 \
+            --expected-duration "$DURATION" \
+            --expected-width 1280 \
+            --expected-height 720 \
+            --expected-frame-rate 30 \
+            --subtitle output/production/subtitles.srt
+
       - name: Package production files
         run: |
           set -euo pipefail
@@ -156,4 +178,7 @@ jobs:
             output/production/night-dart-motion.mp4
             output/production/subtitles.srt
             output/production/video-report.json
+            output/production/contact-sheet.jpg
+            output/production/audio-report.json
+            output/production/visual-qc-report.json
           retention-days: 3
