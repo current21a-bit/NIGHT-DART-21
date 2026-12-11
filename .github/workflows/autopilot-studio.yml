@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       preset:
-        description: "Jenis cerita"
+        description: "Jenis cerita (otomatis pilih latar)"
         required: true
         type: choice
         options:
@@ -14,6 +14,10 @@ on:
           - "cerita_mini"
           - "edukasi"
           - "komedi"
+          - "misteri_kota"
+          - "sejarah_kilat"
+          - "kuliner_nusantara"
+          - "psikologi_harian"
         default: "fakta_unik"
       visual_style:
         description: "Tampilan visual"
@@ -27,7 +31,7 @@ on:
           - "komik_tegas"
         default: "diorama_3d"
       character_type:
-        description: "Karakter (auto menyesuaikan ide)"
+        description: "Karakter (auto ikut ide & jenis cerita)"
         required: true
         type: choice
         options:
@@ -40,6 +44,8 @@ on:
           - "pelajar_kepo"
           - "kucing_kampung"
           - "skeleton_lucu"
+          - "koki_gerobak"
+          - "detektif_malam"
         default: "auto"
       motion_style:
         description: "Gerak kamera"
@@ -52,13 +58,22 @@ on:
           - "geser_sinematik"
         default: "halus"
       tts_voice:
-        description: "Suara narator Indonesia"
+        description: "Narator (auto ikut suara bawaan karakter)"
         required: true
         type: choice
         options:
-          - "ardi"
-          - "gadis"
-        default: "ardi"
+          - "auto"
+          - "ardi_santai"
+          - "ardi_cepat"
+          - "ardi_kalem"
+          - "ardi_tegas"
+          - "ardi_berat"
+          - "ardi_jahil"
+          - "gadis_santai"
+          - "gadis_ceria"
+          - "gadis_tenang"
+          - "gadis_dramatis"
+        default: "auto"
       scene_count:
         description: "Jumlah adegan"
         required: true
@@ -141,8 +156,7 @@ jobs:
           USE_AI_IMAGES: ${{ inputs.use_ai_images }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python3 scripts/autopilot.py
-
-      - name: Pack artifact bundle
+        - name: Pack artifact bundle
         run: |
           cd output/autopilot
           zip -r autopilot-bundle.zip final.mp4 subtitles.srt storyboard.json prompts.txt contact-sheet.jpg visual-qc-report.json
