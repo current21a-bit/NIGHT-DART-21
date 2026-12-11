@@ -1,0 +1,250 @@
+name: NIGHT DART 21 - QC Audit Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_dir:
+        description: "Folder output yang diaudit"
+        required: true
+        type: string
+        default: "output/character-animation"
+      expected_width:
+        description: "Lebar video target (px)"
+        required: true
+        type: string
+        default: "1280"
+      expected_height:
+        description: "Tinggi video target (px)"
+        required: true
+        type: string
+        default: "720"
+      expected_fps:
+        description: "FPS target"
+        required: true
+        type: string
+        default: "12"
+      duration_tolerance_sec:
+        description: "Toleransi durasi (detik)"
+        required: true
+        type: string
+        default: "0.75"
+      require_audio:
+        description: "Wajib ada audio stream?"
+        required: true
+        type: choice
+        options:
+          - "false"
+          - "true"
+        default: "false"
+      require_subtitle:
+        description: "Wajib ada file SRT valid?"
+        required: true
+        type: choice
+        options:
+          - "true"
+          - "false"
+        default: "true"
+
+permissions:
+  contents: read
+
+jobs:
+  qc-audit-gate:
+    name: Audit real output artifacts (zero paid API)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install FFmpeg and unzip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg unzip
+
+      - name: Run independent QC audit
+        env:
+          TARGET_DIR: ${{ inputs.target_dir }}
+          EXPECTED_WIDTH: ${{ inputs.expected_width }}
+          EXPECTED_HEIGHT: ${{ inputs.expected_height }}
+          EXPECTED_FPS: ${{ inputs.expected_fps }}
+          DURATION_TOLERANCE: ${{ inputs.duration_tolerance_sec }}
+          REQUIRE_AUDIO: ${{ inputs.require_audio }}
+          REQUIRE_SUBTITLE: ${{ inputs.require_subtitle }}
+        run: |
+          node - <<'JS'
+          const fs = require("fs");
+          const path = require("path");
+          const { execFileSync } = require("child_process");
+
+          const targetDir = process.env.TARGET_DIR || "output/character-animation";
+          const expectedW = Number(process.env.EXPECTED_WIDTH || 1280);
+          const expectedH = Number(process.env.EXPECTED_HEIGHT || 720);
+          const expectedFps = Number(process.env.EXPECTED_FPS || 12);
+          const tolerance = Number(process.env.DURATION_TOLERANCE || 0.75);
+          const requireAudio = process.env.REQUIRE_AUDIO === "true";
+          const requireSubtitle = process.env.REQUIRE_SUBTITLE === "true";
+
+          const warnings = [];
+          const failures = [];
+
+          const walk = (dir) => {
+            if (!fs.existsSync(dir)) return [];
+            const out = [];
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) out.push(...walk(full));
+              else out.push(full);
+            }
+            return out;
+          };
+
+          const files = walk(targetDir);
+          if (files.length === 0) {
+            failures.push(`TARGET_DIR kosong atau tidak ada di workspace checkout: ${targetDir}`);
+          }
+
+          const nonEmpty = (p) => fs.existsSync(p) && fs.statSync(p).size > 0;
+          const mp4s = files.filter((f) => f.toLowerCase().endsWith(".mp4") && nonEmpty(f));
+          const srts = files.filter((f) => f.toLowerCase().endsWith(".srt") && nonEmpty(f));
+          const zips = files.filter((f) => f.toLowerCase().endsWith(".zip") && nonEmpty(f));
+          const storyboards = files.filter((f) => path.basename(f) === "storyboard.json" && nonEmpty(f));
+          const contactSheets = files.filter((f) => /contact[-_]?sheet.*\.(png|jpg|jpeg)$/i.test(path.basename(f)) && nonEmpty(f));
+
+          let videoFile = mp4s[0] || null;
+          let resolution = null;
+          let frameRate = null;
+          let duration = null;
+          let audioStatus = "NO_AUDIO_TRACK";
+          let audioDetails = null;
+
+          if (!videoFile) {
+            failures.push("MP4 tidak ditemukan atau berukuran 0 byte.");
+          } else {
+            try {
+              const raw = execFileSync("ffprobe", [
+                "-v", "error",
+                "-show_format",
+                "-show_streams",
+                "-of", "json",
+                videoFile
+              ], { encoding: "utf8" });
+              const probe = JSON.parse(raw);
+              const vStream = (probe.streams || []).find((s) => s.codec_type === "video");
+              const aStream = (probe.streams || []).find((s) => s.codec_type === "audio");
+
+              if (!vStream) {
+                failures.push("Video stream tidak terbaca oleh FFprobe.");
+              } else {
+                resolution = `${vStream.width}x${vStream.height}`;
+                if (vStream.width !== expectedW || vStream.height !== expectedH) {
+                  failures.push(`Resolusi ${resolution} != target ${expectedW}x${expectedH}.`);
+                }
+                const rate = String(vStream.avg_frame_rate || vStream.r_frame_rate || "0/1");
+                const [num, den] = rate.split("/").map(Number);
+                frameRate = den ? Number((num / den).toFixed(3)) : Number(num || 0);
+                if (Math.abs(frameRate - expectedFps) > 0.5) {
+                  failures.push(`FPS ${frameRate} != target ${expectedFps}.`);
+                }
+              }
+
+              duration = probe.format && probe.format.duration ? Number(Number(probe.format.duration).toFixed(3)) : null;
+
+              if (aStream) {
+                audioStatus = "PASS";
+                audioDetails = {
+                  codec: aStream.codec_name || null,
+                  sample_rate: aStream.sample_rate ? Number(aStream.sample_rate) : null,
+                  channels: aStream.channels || null,
+                  duration: aStream.duration ? Number(Number(aStream.duration).toFixed(3)) : duration
+                };
+              } else {
+                audioStatus = "NO_AUDIO_TRACK";
+                const msg = "NO_AUDIO_TRACK: video tidak memiliki audio stream.";
+                if (requireAudio) failures.push(msg);
+                else warnings.push(msg);
+              }
+            } catch (err) {
+              failures.push(`FFprobe gagal membaca ${videoFile}: ${err.message}`);
+            }
+          }
+
+          let sceneCount = null;
+          let expectedDuration = null;
+          let characterStatus = "WARNING";
+          if (storyboards[0]) {
+            try {
+              const sb = JSON.parse(fs.readFileSync(storyboards[0], "utf8"));
+              const scenes = Array.isArray(sb.scenes) ? sb.scenes : [];
+              sceneCount = scenes.length;
+              expectedDuration = scenes.reduce((acc, s) => acc + Number(s.duration_seconds || 0), 0);
+              if (duration !== null && expectedDuration > 0 && Math.abs(duration - expectedDuration) > tolerance) {
+                failures.push(`Durasi aktual ${duration}s di luar target ${expectedDuration}s +/- ${tolerance}s.`);
+              }
+              const baseParams = JSON.stringify(sb.character && sb.character.design_parameters || null);
+              const allMatch = scenes.length > 0 && scenes.every(
+                (s) => JSON.stringify(s.character_design_parameters || null) === baseParams
+              );
+              if (baseParams !== "null" && allMatch) {
+                characterStatus = "WARNING";
+                warnings.push("Parameter desain karakter konsisten di storyboard.json, tetapi ini bukan verifikasi identitas visual semantik.");
+              } else {
+                characterStatus = "FAIL";
+                failures.push("Parameter desain karakter tidak konsisten atau hilang antar adegan.");
+              }
+            } catch (err) {
+              characterStatus = "FAIL";
+              failures.push(`storyboard.json rusak: ${err.message}`);
+            }
+          } else {
+            warnings.push("storyboard.json tidak ditemukan di target_dir.");
+          }
+
+          if (requireSubtitle) {
+            if (!srts[0]) {
+              failures.push("Subtitle SRT wajib tetapi tidak ditemukan.");
+            } else {
+              const srtText = fs.readFileSync(srts[0], "utf8");
+              if (!/\d{2}:\d{2}:\d{2},\d{3}\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}/.test(srtText)) {
+                failures.push(`Format timestamp SRT tidak valid: ${srts[0]}`);
+              }
+            }
+          }
+
+          for (const z of zips) {
+            try {
+              execFileSync("unzip", ["-tqq", z]);
+            } catch {
+              failures.push(`ZIP rusak atau tidak dapat dibuka: ${z}`);
+            }
+          }
+
+          const auditDir = "output/qc-audit-gate";
+          fs.mkdirSync(auditDir, { recursive: true });
+
+          let sampleFrameCount = 0;
+          let contactSheetStatus = contactSheets[0] ? "PASS" : "WARNING";
+          const extractedSheet = path.join(auditDir, "audit-contact-sheet.jpg");
+          if (videoFile && duration && duration > 0) {
+            const tileCount = Math.min(Math.max(sceneCount || 4, 2), 6);
+            const fpsFilter = (tileCount / duration).toFixed(4);
+            try {
+              execFileSync("ffmpeg", [
+                "-y", "-v", "error",
+                "-i", videoFile,
+                "-vf", `fps=${fpsFilter},scale=320:-1,tile=${tileCount}x1`,
+                "-frames:v", "1",
+                extractedSheet
+              ]);
+              if (nonEmpty(extractedSheet)) {
+                sampleFrameCount = tileCount;
+                contactSheetStatus = "PASS";
+              }
+            } catch (err) {
+              contactSheetStatus = "FAIL";
