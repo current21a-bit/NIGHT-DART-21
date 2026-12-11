@@ -1,0 +1,240 @@
+name: NIGHT DART 21 - Story Animation
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Judul video"
+        required: true
+        type: string
+        default: "The Last Light"
+      story:
+        description: "Tulis cerita. Pisahkan setiap scene dengan baris kosong. Maksimal 6 scene."
+        required: true
+        type: string
+        default: |-
+          A quiet city waits beneath a sky full of stars.
+
+          A small light appears in a forgotten window.
+
+          One by one, the dark streets begin to glow.
+
+          By sunrise, the whole city remembers hope.
+      seconds_per_scene:
+        description: "Durasi setiap scene (detik)"
+        required: true
+        type: choice
+        options:
+          - "4"
+          - "5"
+          - "6"
+          - "8"
+        default: "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: night-dart-story-animation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  story-animation:
+    name: Build storyboard, animate scenes, and run QC
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install local rendering tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python3 --version
+          ffmpeg -version | head -n 1
+
+      - name: Prepare story and storyboard
+        id: prepare
+        env:
+          STORY_TITLE: ${{ inputs.title }}
+          STORY_TEXT: ${{ inputs.story }}
+          SCENE_SECONDS: ${{ inputs.seconds_per_scene }}
+        run: |
+          set -euo pipefail
+          mkdir -p output/story-animation/scenes
+          python3 - <<'PY'
+          import json, os, re
+          title = re.sub(r"\s+", " ", os.environ.get("STORY_TITLE", "")).strip()
+          title = re.sub(r"[^A-Za-z0-9 .,!?()&'_-]", "", title)[:80] or "NIGHT DART 21 Story"
+          raw = os.environ.get("STORY_TEXT", "")
+          scenes = [re.sub(r"\s+", " ", x).strip() for x in re.split(r"\n\s*\n", raw) if x.strip()]
+          if not scenes:
+              scenes = [x.strip() for x in raw.splitlines() if x.strip()]
+          if not scenes:
+              raise SystemExit("Story is empty. Enter at least one scene.")
+          if len(scenes) > 6:
+              raise SystemExit(f"Maximum 6 scenes; received {len(scenes)}.")
+          cleaned = []
+          for s in scenes:
+              s = re.sub(r"[^A-Za-z0-9 .,!?()&'_-]", "", s)
+              s = re.sub(r"\s+", " ", s).strip()[:240]
+              if s:
+                  cleaned.append(s)
+          if not cleaned:
+              raise SystemExit("No usable scene text after safe character filtering.")
+          seconds = int(os.environ.get("SCENE_SECONDS", "5"))
+          if seconds not in (4, 5, 6, 8):
+              raise SystemExit("Invalid scene duration.")
+          data = {
+              "title": title,
+              "production_method": "local rule-based motion graphics; not generative AI",
+              "scene_seconds": seconds,
+              "scene_count": len(cleaned),
+              "scenes": [{"number": i+1, "text": s, "duration_seconds": seconds} for i, s in enumerate(cleaned)]
+          }
+          base = "output/story-animation"
+          with open(base + "/title.txt", "w", encoding="utf-8") as f: f.write(title)
+          with open(base + "/storyboard.json", "w", encoding="utf-8") as f: json.dump(data, f, indent=2)
+          for i, scene in enumerate(cleaned, 1):
+              with open(f"{base}/scenes/scene-{i:02d}.txt", "w", encoding="utf-8") as f: f.write(scene)
+          with open(base + "/narration-script.txt", "w", encoding="utf-8") as f:
+              f.write(title + "\n\n" + "\n\n".join(cleaned) + "\n")
+          print(f"Prepared {len(cleaned)} scenes, {seconds}s each.")
+          PY
+
+      - name: Render title card and animated scenes
+        run: |
+          set -euo pipefail
+          BASE="output/story-animation"
+          FONT="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+          test -f "$FONT"
+
+          # Each scene is rendered separately so one failed scene can be identified.
+          python3 - <<'PY'
+          import json, os, subprocess, pathlib, textwrap
+          base = pathlib.Path("output/story-animation")
+          data = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
+          font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+          colors = ["0x10152d", "0x17243a", "0x1b263b", "0x202b45", "0x172c3b", "0x25213b"]
+          for i, scene in enumerate(data["scenes"]):
+              n = i + 1
+              text_path = base / "scenes" / f"scene-{n:02d}.txt"
+              text_path.write_text("\n".join(textwrap.wrap(scene["text"], width=38)), encoding="utf-8")
+              textfile = str(text_path)
+              outfile = str(base / "scenes" / f"scene-{n:02d}.mp4")
+              color = colors[i % len(colors)]
+              vf = (
+                  f"drawbox=x='(iw-900)/2+70*sin(t*1.1)':y=170:w=900:h=4:"
+                  f"color=0x22d3ee@0.9:t=fill,"
+                  f"drawtext=fontfile={font}:textfile={textfile}:"
+                  f"fontcolor=white:fontsize=42:line_spacing=18:"
+                  f"x=(w-text_w)/2:y='(h-text_h)/2+15*sin(t*1.5)':"
+                  f"box=1:boxcolor=black@0.22:boxborderw=24,"
+                  f"drawtext=fontfile={font}:text='SCENE {n:02d}':"
+                  f"fontcolor=0x9be7f5:fontsize=22:x=(w-text_w)/2:y=590"
+              )
+              cmd = [
+                  "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                  "-f", "lavfi", "-i", f"color=c={color}:s=1280x720:r=30:d={data['scene_seconds']}",
+                  "-vf", vf, "-t", str(data["scene_seconds"]),
+                  "-an", "-c:v", "libx264", "-preset", "veryfast",
+                  "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                  outfile
+              ]
+              subprocess.run(cmd, check=True)
+              if not os.path.getsize(outfile):
+                  raise SystemExit(f"Scene {n} output is empty.")
+          # Create a concat manifest from validated scene outputs.
+          with (base / "concat.txt").open("w", encoding="utf-8") as f:
+              for i in range(len(data["scenes"])):
+                  f.write(f"file 'scenes/scene-{i+1:02d}.mp4'\n")
+          PY
+
+          ffmpeg -hide_banner -loglevel error -y \
+            -f concat -safe 0 -i "$BASE/concat.txt" \
+            -c copy -movflags +faststart \
+            "$BASE/night-dart-story-animation.mp4"
+
+      - name: Generate SRT subtitles and technical QC
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib
+          base = pathlib.Path("output/story-animation")
+          data = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
+          def stamp(ms):
+              h, rem = divmod(ms, 3600000)
+              m, rem = divmod(rem, 60000)
+              s, milli = divmod(rem, 1000)
+              return f"{h:02d}:{m:02d}:{s:02d},{milli:03d}"
+          rows = []
+          cursor = 0
+          for i, scene in enumerate(data["scenes"], 1):
+              start = cursor
+              cursor += scene["duration_seconds"] * 1000
+              rows += [str(i), f"{stamp(start)} --> {stamp(cursor)}", scene["text"], ""]
+          (base / "subtitles.srt").write_text("\n".join(rows), encoding="utf-8")
+          PY
+
+          ffprobe -v error \
+            -show_entries format=duration,size:stream=codec_name,codec_type,width,height,r_frame_rate,pix_fmt \
+            -of json output/story-animation/night-dart-story-animation.mp4 \
+            > output/story-animation/video-report.json
+
+          python3 - <<'PY'
+          import json, pathlib, sys
+          base = pathlib.Path("output/story-animation")
+          data = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
+          report = json.loads((base / "video-report.json").read_text(encoding="utf-8"))
+          streams = report.get("streams", [])
+          video = next((x for x in streams if x.get("codec_type") == "video"), None)
+          expected = data["scene_count"] * data["scene_seconds"]
+          duration = float(report.get("format", {}).get("duration", 0))
+          size = int(report.get("format", {}).get("size", 0))
+          errors = []
+          if not video: errors.append("Video stream missing")
+          else:
+              if video.get("codec_name") != "h264": errors.append("Codec is not H.264")
+              if (video.get("width"), video.get("height")) != (1280, 720): errors.append("Resolution mismatch")
+              if video.get("pix_fmt") != "yuv420p": errors.append("Pixel format mismatch")
+          if abs(duration - expected) > 1.0: errors.append(f"Duration mismatch: expected about {expected}s, got {duration:.2f}s")
+          if size < 15000: errors.append("Video file is too small")
+          if not (base / "subtitles.srt").is_file(): errors.append("Subtitle missing")
+          if not (base / "storyboard.json").is_file(): errors.append("Storyboard missing")
+          result = {
+              "status": "PASS" if not errors else "FAILED",
+              "production_method": data["production_method"],
+              "scene_count": data["scene_count"],
+              "expected_duration_seconds": expected,
+              "actual_duration_seconds": round(duration, 2),
+              "file_size_bytes": size,
+              "checks": ["H.264", "1280x720", "yuv420p", "duration", "SRT", "storyboard"],
+              "errors": errors
+          }
+          (base / "quality-report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+          print(json.dumps(result, indent=2))
+          if errors: sys.exit(1)
+          PY
+
+          ffmpeg -v error -i output/story-animation/night-dart-story-animation.mp4 -f null -
+
+      - name: Package final story animation
+        run: |
+          set -euo pipefail
+          cd output
+          zip -r NIGHT-DART-21-STORY-ANIMATION.zip story-animation
+          unzip -t NIGHT-DART-21-STORY-ANIMATION.zip
+
+      - name: Upload story animation artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: NIGHT-DART-21-STORY-ANIMATION
+          path: |
+            output/NIGHT-DART-21-STORY-ANIMATION.zip
+            output/story-animation/night-dart-story-animation.mp4
+            output/story-animation/subtitles.srt
+            output/story-animation/storyboard.json
+            output/story-animation/quality-report.json
+          retention-days: 3
