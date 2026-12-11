@@ -1,4 +1,3 @@
-```yaml
 name: NIGHT DART 21 - Autopilot Studio
 
 on:
@@ -157,7 +156,8 @@ jobs:
           USE_AI_IMAGES: ${{ inputs.use_ai_images }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python3 scripts/autopilot.py
-        - name: Pack artifact bundle
+
+      - name: Pack artifact bundle
         run: |
           cd output/autopilot
           zip -r autopilot-bundle.zip final.mp4 subtitles.srt storyboard.json prompts.txt contact-sheet.jpg visual-qc-report.json
