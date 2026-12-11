@@ -3,16 +3,81 @@ name: NIGHT DART 21 - Autopilot Studio
 on:
   workflow_dispatch:
     inputs:
+      preset:
+        description: "Jenis cerita"
+        required: true
+        type: choice
+        options:
+          - "fakta_unik"
+          - "health_talk"
+          - "objek_berbicara"
+          - "cerita_mini"
+          - "edukasi"
+          - "komedi"
+        default: "fakta_unik"
+      visual_style:
+        description: "Tampilan visual"
+        required: true
+        type: choice
+        options:
+          - "diorama_3d"
+          - "pixar_clean"
+          - "anime_malam"
+          - "dokumenter_hangat"
+          - "komik_tegas"
+        default: "diorama_3d"
+      character_type:
+        description: "Karakter (auto menyesuaikan ide)"
+        required: true
+        type: choice
+        options:
+          - "auto"
+          - "tanpa_karakter"
+          - "maskot_benda"
+          - "kurir_kota"
+          - "penjaga_toko"
+          - "dokter_santai"
+          - "pelajar_kepo"
+          - "kucing_kampung"
+          - "skeleton_lucu"
+        default: "auto"
+      motion_style:
+        description: "Gerak kamera"
+        required: true
+        type: choice
+        options:
+          - "halus"
+          - "dinamis"
+          - "punch_zoom"
+          - "geser_sinematik"
+        default: "halus"
+      tts_voice:
+        description: "Suara narator Indonesia"
+        required: true
+        type: choice
+        options:
+          - "ardi"
+          - "gadis"
+        default: "ardi"
+      scene_count:
+        description: "Jumlah adegan"
+        required: true
+        type: choice
+        options:
+          - "4"
+          - "6"
+          - "8"
+        default: "6"
       topic:
         description: "1 ide/topik saja"
         required: true
         type: string
         default: "Kenapa lampu minimarket tetap terang tengah malam"
       character_lock:
-        description: "Ciri tetap karakter/gaya visual"
-        required: true
+        description: "Detail tambahan karakter/latar (opsional)"
+        required: false
         type: string
-        default: "stylized 3D miniature diorama, warm rim light, crisp silhouette, no text"
+        default: ""
       aspect_ratio:
         description: "Rasio video"
         required: true
@@ -22,7 +87,7 @@ on:
           - "16:9"
         default: "9:16"
       seconds_per_scene:
-        description: "Durasi per adegan (detik)"
+        description: "Durasi minimal per adegan (detik)"
         required: true
         type: choice
         options:
@@ -58,10 +123,17 @@ jobs:
       - name: Install local tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg python3-pil fonts-dejavu-core espeak-ng zip unzip
+          sudo apt-get install -y ffmpeg python3-pil python3-pip fonts-dejavu-core espeak-ng zip unzip
+          python3 -m pip install --break-system-packages edge-tts
 
       - name: Run autopilot script
         env:
+          PRESET: ${{ inputs.preset }}
+          VISUAL_STYLE: ${{ inputs.visual_style }}
+          CHARACTER_TYPE: ${{ inputs.character_type }}
+          MOTION_STYLE: ${{ inputs.motion_style }}
+          TTS_VOICE: ${{ inputs.tts_voice }}
+          SCENE_COUNT: ${{ inputs.scene_count }}
           TOPIC: ${{ inputs.topic }}
           CHAR_LOCK: ${{ inputs.character_lock }}
           RATIO: ${{ inputs.aspect_ratio }}
@@ -73,7 +145,7 @@ jobs:
       - name: Pack artifact bundle
         run: |
           cd output/autopilot
-          zip -r autopilot-bundle.zip final.mp4 subtitles.srt storyboard.json contact-sheet.jpg visual-qc-report.json
+          zip -r autopilot-bundle.zip final.mp4 subtitles.srt storyboard.json prompts.txt contact-sheet.jpg visual-qc-report.json
           unzip -tqq autopilot-bundle.zip
           ls -lh autopilot-bundle.zip
 
