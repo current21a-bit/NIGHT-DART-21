@@ -30,7 +30,8 @@ use_ai_images = os.environ.get("USE_AI_IMAGES", "false").lower() == "true"
 api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 W, H = (720, 1280) if ratio == "9:16" else (1280, 720)
 FPS = 24
-API_BASE = "https://googleapis.com"
+API_HOST = ".".join(("generativelanguage", "googleapis", "com"))
+API_BASE = f"https://{API_HOST}/v1beta/models"
 TEXT_MODEL = clean(os.environ.get("TEXT_MODEL", ""), 80) or "gemini-2.5-flash"
 IMAGE_MODEL = clean(os.environ.get("IMAGE_MODEL", ""), 80) or "imagen-3.0-generate-002"
 
