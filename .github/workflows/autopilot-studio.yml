@@ -222,6 +222,50 @@ jobs:
               str(base / "contact-sheet.jpg")
           ], check=True)
 
+          
           probe = json.loads(subprocess.check_output([
               "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(base / "final.mp4")
           ], text=True))
+          v_stream = next((s for s in probe.get("streams", []) if s.get("codec_type") == "video"), None)
+          a_stream = next((s for s in probe.get("streams", []) if s.get("codec_type") == "audio"), None)
+          failures = []
+          if not v_stream:
+              failures.append("video stream hilang")
+          if not a_stream:
+              failures.append("audio stream hilang")
+
+          qc = {
+              "video_file": "final.mp4",
+              "resolution": f"{v_stream['width']}x{v_stream['height']}" if v_stream else None,
+              "frame_rate": v_stream.get("avg_frame_rate") if v_stream else None,
+              "duration_seconds": probe.get("format", {}).get("duration"),
+              "scene_count": len(beats),
+              "sample_frame_count": len(beats),
+              "contact_sheet_status": "PASS" if (base / "contact-sheet.jpg").exists() else "FAIL",
+              "audio_status": "PASS" if a_stream else "NO_AUDIO_TRACK",
+              "character_consistency_status": "WARNING" if mode == "character_2d" else "NOT_APPLICABLE",
+              "script_source": script_source,
+              "visual_method": "local procedural renderer; not generative AI",
+              "paid_api_cost_usd": 0,
+              "warnings": ["Suara espeak-ng bersifat robotik; cek contact-sheet.jpg sebelum dipakai."],
+              "failures": failures,
+              "conclusion": "FAIL" if failures else "WARNING"
+          }
+          (base / "storyboard.json").write_text(json.dumps({"topic": topic, "mode": mode, "scenes": beats}, indent=2, ensure_ascii=False), encoding="utf-8")
+          (base / "visual-qc-report.json").write_text(json.dumps(qc, indent=2, ensure_ascii=False), encoding="utf-8")
+          if failures:
+              raise SystemExit("; ".join(failures))
+          PY
+
+          cd output/autopilot
+          zip -r autopilot-bundle.zip final.mp4 subtitles.srt storyboard.json contact-sheet.jpg visual-qc-report.json
+          unzip -tqq autopilot-bundle.zip
+          ls -lh autopilot-bundle.zip
+
+      - name: Upload autopilot bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: night-dart-autopilot
+          path: output/autopilot/autopilot-bundle.zip
+          if-no-files-found: error
