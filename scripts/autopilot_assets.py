@@ -32,6 +32,19 @@ def find_bgm(root=ASSETS_ROOT):
             return path
     return None
 
+def find_character_rig(char_key, root=ASSETS_ROOT):
+    folder = root / "characters" / char_key
+    idle = folder / "idle.png"
+    if not idle.exists() or idle.stat().st_size < 512:
+        return None
+    talk = folder / "talk.png"
+    blink = folder / "blink.png"
+    return {
+        "idle": idle,
+        "talk": talk if talk.exists() and talk.stat().st_size > 512 else idle,
+        "blink": blink if blink.exists() and blink.stat().st_size > 512 else idle,
+    }
+
 def prepare_clip(src_path, dur, w, h, fps, out_mp4):
     vf = (
         f"scale={w}:{h}:force_original_aspect_ratio=increase,"
