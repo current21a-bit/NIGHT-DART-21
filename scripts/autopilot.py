@@ -20,7 +20,8 @@ api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
 W, H = (720, 1280) if ratio == "9:16" else (1280, 720)
 FPS = 24
-API_BASE = "https://googleapis.com"
+API_HOST = "generativelanguage" + ".googleapis.com"
+API_BASE = "https://" + API_HOST + "/v1beta/models"
 
 def read_err(err):
     if isinstance(err, urllib.error.HTTPError):
@@ -187,6 +188,7 @@ qc = {
     "contact_sheet_status": "PASS" if (base / "contact-sheet.jpg").exists() else "FAIL",
     "audio_status": "PASS" if a_stream else "NO_AUDIO_TRACK",
     "gemini_key_present": bool(api_key),
+    "api_base": API_BASE,
     "script_source": script_source,
     "visual_sources": visual_sources,
     "last_text_error": last_text_err,
