@@ -42,7 +42,7 @@ API key OpenAI/Gemini tidak diperlukan dan sengaja tidak dibaca atau dikirim. Se
 - Workflow character animation memakai crossfade 0,5 detik, pan/zoom ringan, pose dan ekspresi per adegan, serta cue subtitle yang mengikuti titik tengah transisi. Render ini tetap prosedural dan tanpa audio; sinkronisasi ke voice/music belum tersedia.
 - 12 pilihan engine adalah label template, bukan 12 generator terpisah. 13 nama peran agent adalah checklist rule-based, bukan agent otonom.
 - Belum tersedia: generasi gambar/video/audio/voice, lip sync, karakter konsisten, 3D, render adaptif berbasis model, queue terdistribusi/pause-resume, multi-resolution 1080p, upload otomatis platform, analisis kebijakan live, atau jaminan hak/monetisasi.
-- Job tersimpan pada disk dan kegagalan tersimpan setelah restart; job yang sedang berjalan tidak otomatis dilanjutkan setelah restart.
+- Job tersimpan pada disk. Saat server restart, job berstatus `queued`, `rendering`, atau `quality_check` otomatis masuk antrean ulang dari awal; progress/checkpoint render sebelumnya di-reset. Job yang sudah `completed` atau `failed` tetap tersimpan.
 - Rendition mendukung 720p dan 1080p untuk tiga rasio.
 - File produksi ZIP berisi MP4, subtitle VTT, laporan JSON, metadata umum, dan metadata upload manual untuk 8 platform.
 - OpenAI/Gemini belum diintegrasikan; kuota gratis tidak dapat diverifikasi aman secara otomatis dan tidak ada panggilan jaringan provider.
