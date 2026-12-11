@@ -42,11 +42,17 @@ PRESETS = {
 }
 
 VISUAL_STYLES = {
-    "diorama_3d": "stylized 3D miniature diorama, warm rim light, shallow depth of field, crisp silhouette",
-    "pixar_clean": "clean 3D animated film look, soft global illumination, rich surface texture, expressive framing",
+    "animasi_2d": "clean 2D TV animation, crisp linework, expressive silhouette, readable staging",
+    "animasi_3d": "stylized 3D miniature diorama, warm rim light, shallow depth of field, rich materials",
+    "cinema_3d_depth": "dramatic 3D camera depth, foreground-midground-background parallax, volumetric light, 35mm lens",
     "anime_malam": "modern Japanese anime background art, glowing signage, atmospheric reflections",
-    "dokumenter_hangat": "editorial cinematic photography look, natural tungsten light, 35mm lens depth",
-    "komik_tegas": "bold stylized graphic novel illustration, clean ink lines, high-contrast cel shading",
+    "komik_tegas": "bold graphic novel illustration, clean ink lines, high-contrast cel shading",
+    "stopmotion_kertas": "layered cut-paper stop-motion craft, physical shadow gaps, warm tabletop lamp",
+    "claymation": "handcrafted matte claymation, subtle fingerprints, soft studio key light",
+    "voxel_3d": "crisp 3D voxel diorama, clean cubic geometry, soft global illumination",
+    "pixel_art": "detailed 16-bit pixel art scene, disciplined palette, crisp clusters, no blur",
+    "cat_air": "storybook watercolor and gouache, cold-press paper grain, soft pigment edges",
+    "wayang_siluet": "Indonesian shadow-puppet inspired silhouette theater, warm golden backlight, carved motifs",
 }
 
 CHARACTERS = {
