@@ -3,8 +3,10 @@ import subprocess
 from autopilot_assets import mix_bgm
 from autopilot_media import escape_sub_path, probe_json
 
+
 def _run(cmd):
     subprocess.run(cmd, check=True)
+
 
 def _fmt(t):
     h, ms = divmod(int(round(t * 1000)), 3600000)
@@ -12,8 +14,11 @@ def _fmt(t):
     s, ms = divmod(ms, 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
+
 def _chunk_srt(scenes, clip_durs, xfade=0.25):
-    lines, cursor, idx = [], 0.0, 1
+    lines = []
+    cursor = 0.0
+    idx = 1
     for i, (sc, cdur) in enumerate(zip(scenes, clip_durs)):
         step = max(0.6, cdur - (xfade if i < len(scenes) - 1 else 0.0))
         words = sc["vo"].split()
@@ -25,6 +30,7 @@ def _chunk_srt(scenes, clip_durs, xfade=0.25):
         cursor += step
     return "\n".join(lines)
 
+
 def _publish_pack(ctx):
     r = ctx["recipe"]
     hook = ctx["scenes"][0]["vo"]
@@ -32,7 +38,7 @@ def _publish_pack(ctx):
     tag = f"#{r['preset'].replace('_', '')}"
     return "\n".join([
         f"TOPIK: {ctx['topic']} ({ctx.get('episode_tag', 'EP01')})",
-        f"FORMAT: {ctx.get('video_format', 'semua')} | SERI: {r['preset']} | KARAKTER: {r['character']} | SUARA: {r['voice']}",
+        f"FORMAT: {ctx.get('video_format', 'semua')} | SERI: {r['preset']} | GAYA: {r['visual_style']} | KARAKTER: {r['character']}",
         "",
         "[YOUTUBE SHORTS]",
         f"Judul: {ctx['topic'][:72]}",
@@ -49,6 +55,7 @@ def _publish_pack(ctx):
         "- Ganti fakta meragukan dan tambah 1 sudut pandang sendiri.",
         "- Aktifkan label konten AI di platform bila visual tampak realistis.",
     ]) + "\n"
+
 
 def _write_i2v_kit(base, clips, image_sources, clip_durs, ctx):
     kit = base / "i2v-kit"
@@ -75,16 +82,20 @@ def _write_i2v_kit(base, clips, image_sources, clip_durs, ctx):
         })
     (kit / "shot-list.json").write_text(json.dumps(shots, indent=2, ensure_ascii=False), encoding="utf-8")
 
+
 def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx):
     xfade = 0.25
     video_path = base / "video.mp4"
     if len(clips) == 1:
         _run(["ffmpeg", "-y", "-v", "error", "-i", str(clips[0]), "-c", "copy", str(video_path)])
     else:
-        filters, cur, offset = [], "[0:v]", clip_durs[0] - xfade
+        filters = []
+        cur = "[0:v]"
+        offset = clip_durs[0] - xfade
         for idx in range(1, len(clips)):
             filters.append(f"{cur}[{idx}:v]xfade=transition=fade:duration={xfade}:offset={offset:.3f}[v{idx}]")
-            cur, offset = f"[v{idx}]", offset + clip_durs[idx] - xfade
+            cur = f"[v{idx}]"
+            offset += clip_durs[idx] - xfade
         _run([
             "ffmpeg", "-y", "-v", "error",
             *[a for c in clips for a in ("-i", str(c))],
@@ -92,7 +103,9 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
             "-map", cur, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video_path),
         ])
 
-    srt_path, concat_path, voice_path = base / "subtitles.srt", base / "concat-a.txt", base / "voice.wav"
+    srt_path = base / "subtitles.srt"
+    concat_path = base / "concat-a.txt"
+    voice_path = base / "voice.wav"
     concat_path.write_text("".join(f"file '{v.name}'\n" for v in voices), encoding="utf-8")
     srt_path.write_text(_chunk_srt(ctx["scenes"], clip_durs, xfade), encoding="utf-8")
     (base / "prompts.txt").write_text("\n".join(prompt_lines), encoding="utf-8")
@@ -103,7 +116,7 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
 
     total_dur = max(0.5, float(probe_json(video_path)["format"]["duration"]))
     mix_audio, bgm_used = mix_bgm(voice_path, base / "voice-mix.wav", total_dur)
-    sub_style = "FontName=DejaVu Sans,FontSize=17,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Shadow=0,Alignment=2,MarginV=95"
+    sub_style = "FontName=DejaVu Sans,FontSize=15,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Shadow=0,Alignment=2,MarginV=28"
     final_path = base / "final.mp4"
     _run([
         "ffmpeg", "-y", "-v", "error",
@@ -124,8 +137,9 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
     ])
 
     probe = probe_json(final_path, show_streams=True)
-    v_stream = next((s for s in probe.get("streams", []) if s.get("codec_type") == "video"), None)
-    a_stream = next((s for s in probe.get("streams", []) if s.get("codec_type") == "audio"), None)
+    streams = probe.get("streams", [])
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
     failures = [m for ok, m in [(bool(v_stream), "video stream hilang"), (bool(a_stream), "audio stream hilang")] if not ok]
     qc = {
         "video_file": "final.mp4",
