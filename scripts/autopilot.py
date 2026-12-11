@@ -56,7 +56,18 @@ if api_key:
             f"Adegan terakhir wajib kasih kesimpulan tegas. "
             f"Key wajib: 'vo' (bahasa Indonesia lisan 14-20 kata, tanpa emoji) dan 'visual' (bahasa Inggris, 1 adegan konkret, tanpa teks). Balas JSON murni."
         )
-        payload = post_json(f"{API_BASE}/{TEXT_MODEL}:generateContent", {"contents": [{"parts": [{"text": prompt}]}]}, api_key, 40)
+        payload = post_json(
+            f"{API_BASE}/{TEXT_MODEL}:generateContent",
+            {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "maxOutputTokens": 1200,
+                },
+            },
+            api_key,
+            40,
+        )
         raw = re.sub(r"^```(?:json)?|```$", "", payload["candidates"][0]["content"]["parts"][0]["text"].strip(), flags=re.MULTILINE).strip()
         parsed = json.loads(raw)
         if isinstance(parsed, list) and len(parsed) == scene_count:
