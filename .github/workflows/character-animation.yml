@@ -1,0 +1,279 @@
+name: NIGHT DART 21 - Character Animation
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Judul cerita"
+        required: true
+        type: string
+        default: "The Last Light"
+      character:
+        description: "Nama karakter utama"
+        required: true
+        type: string
+        default: "Nova"
+      story:
+        description: "Masukkan 2-4 scene, pisahkan dengan ||"
+        required: true
+        type: string
+        default: "Nova looks across the quiet city beneath the stars. || Nova notices a small light in a forgotten window. || Nova walks forward as the dark streets begin to glow. || At sunrise, Nova smiles as the city wakes with hope."
+      seconds_per_scene:
+        description: "Durasi setiap scene"
+        required: true
+        type: choice
+        options:
+          - "4"
+          - "5"
+          - "6"
+        default: "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: night-dart-character-animation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  character-animation:
+    name: Render consistent procedural character animation and QC
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install free local rendering tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3-pil fonts-dejavu-core
+
+      - name: Create storyboard and consistent character scenes
+        env:
+          STORY_TITLE: ${{ inputs.title }}
+          CHARACTER_NAME: ${{ inputs.character }}
+          STORY_TEXT: ${{ inputs.story }}
+          SCENE_SECONDS: ${{ inputs.seconds_per_scene }}
+        run: |
+          set -euo pipefail
+          mkdir -p output/character-animation
+          python3 - <<'PY'
+          import json, os, re
+          clean = lambda s, n: re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 .,!?()&'_-]", "", s)).strip()[:n]
+          title = clean(os.environ.get("STORY_TITLE", ""), 80) or "NIGHT DART 21"
+          character = clean(os.environ.get("CHARACTER_NAME", ""), 30) or "Nova"
+          parts = [x.strip() for x in os.environ.get("STORY_TEXT", "").split("||") if x.strip()]
+          if not 2 <= len(parts) <= 4:
+              raise SystemExit(f"Enter 2-4 scenes separated by ||. Detected {len(parts)}.")
+          scenes = [clean(x, 220) for x in parts]
+          if any(not x for x in scenes):
+              raise SystemExit("A scene is empty after safe text filtering.")
+          seconds = int(os.environ.get("SCENE_SECONDS", "5"))
+          if seconds not in (4, 5, 6):
+              raise SystemExit("Invalid scene duration.")
+          data = {
+              "title": title,
+              "character": {
+                  "name": character,
+                  "design_lock": "same procedural character design in every scene: round warm-amber head, dark teal hair, navy body, cyan scarf, two eyes",
+                  "production_method": "locally generated procedural 2D character animation; not generative AI"
+              },
+              "scene_seconds": seconds,
+              "scene_count": len(scenes),
+              "scenes": [
+                  {"number": i + 1, "text": text, "duration_seconds": seconds,
+                   "motion": ["idle and look", "turn toward light", "walk cycle", "celebrate"][i]}
+                  for i, text in enumerate(scenes)
+              ]
+          }
+          base = "output/character-animation"
+          with open(base + "/storyboard.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+          with open(base + "/title.txt", "w", encoding="utf-8") as f: f.write(title)
+          with open(base + "/narration-script.txt", "w", encoding="utf-8") as f:
+              f.write(title + "\n\n" + "\n\n".join(scenes) + "\n")
+          PY
+
+      - name: Draw animated character frames and render MP4
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, math, os
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageFont
+          base = Path("output/character-animation")
+          data = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
+          W, H, FPS = 1280, 720, 12
+          font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+          font_big = ImageFont.truetype(font_path, 42)
+          font_small = ImageFont.truetype(font_path, 23)
+          for si, scene in enumerate(data["scenes"], 1):
+              folder = base / f"scene-{si:02d}-frames"
+              folder.mkdir(parents=True, exist_ok=True)
+              count = scene["duration_seconds"] * FPS
+              for frame in range(count):
+                  t = frame / FPS
+                  phase = 2 * math.pi * t * 1.1
+                  bob = int(7 * math.sin(phase))
+                  walk = math.sin(phase * 1.5)
+                  x = 640 + int(28 * math.sin(t * 0.55 + si))
+                  y = 410 + bob
+                  # Distinct night-to-dawn palette per scene, same character palette throughout.
+                  sky = [(13, 22, 48), (17, 32, 58), (19, 42, 62), (45, 58, 82)][si-1]
+                  img = Image.new("RGB", (W, H), sky)
+                  d = ImageDraw.Draw(img)
+                  # Stars and skyline.
+                  for k in range(36):
+                      sx = (k * 137 + si * 53) % W
+                      sy = (k * 71 + 29) % 330
+                      r = 2 if k % 4 else 3
+                      d.ellipse((sx-r, sy-r, sx+r, sy+r), fill=(190, 220, 245))
+                  for k in range(10):
+                      bx = k * 145 - 20
+                      bh = 100 + (k * 47 % 130)
+                      d.rectangle((bx, 500-bh, bx+105, 560), fill=(19, 29, 51))
+                      for wy in range(520-bh, 550, 30):
+                          for wx in range(bx+15, bx+90, 25):
+                              d.rectangle((wx, wy, wx+7, wy+10), fill=(50, 86, 110))
+                  # Window/light motif changes by scene.
+                  light_x = 930 - si * 25
+                  glow = int(100 + 70 * (0.5 + 0.5 * math.sin(phase)))
+                  d.ellipse((light_x-95, 190-95, light_x+95, 190+95), fill=(glow, int(glow*.72), 55))
+                  d.rectangle((light_x-48, 142, light_x+48, 238), fill=(255, 224, 140))
+                  d.line((light_x, 142, light_x, 238), fill=(120, 90, 65), width=6)
+                  d.line((light_x-48, 190, light_x+48, 190), fill=(120, 90, 65), width=6)
+                  # Character: fixed proportions, colors and facial features in every scene.
+                  head_y = y - 145
+                  # scarf trailing slightly with movement
+                  d.polygon([(x-20, y-70), (x+45+int(8*walk), y-62), (x+82+int(12*walk), y-30),
+                             (x+30, y-45)], fill=(34, 211, 238))
+                  # legs with a simple alternating walk cycle
+                  leg = int(22 * walk) if si == 3 else int(5 * math.sin(phase))
+                  d.line((x-16, y+55, x-28+leg, y+115), fill=(22, 34, 58), width=22)
+                  d.line((x+16, y+55, x+28-leg, y+115), fill=(22, 34, 58), width=22)
+                  # body
+                  d.rounded_rectangle((x-48, y-85, x+48, y+75), radius=30, fill=(28, 57, 86))
+                  # arms move gently
+                  arm = int(18 * math.sin(phase))
+                  d.line((x-42, y-55, x-75, y+5+arm), fill=(28, 57, 86), width=20)
+                  d.line((x+42, y-55, x+75, y+5-arm), fill=(28, 57, 86), width=20)
+                  # head and hair
+                  d.ellipse((x-55, head_y-55, x+55, head_y+55), fill=(235, 177, 116))
+                  d.pieslice((x-58, head_y-62, x+58, head_y+42), 180, 360, fill=(17, 43, 59))
+                  d.ellipse((x-22, head_y-5, x-12, head_y+7), fill=(25, 35, 48))
+                  d.ellipse((x+12, head_y-5, x+22, head_y+7), fill=(25, 35, 48))
+                  d.arc((x-18, head_y+7, x+18, head_y+30), 10, 170, fill=(105, 54, 45), width=3)
+                  # scene captions and title
+                  d.text((64, 48), data["title"], font=font_small, fill=(165, 220, 238))
+                  d.text((64, 585), f"SCENE {si:02d}", font=font_small, fill=(92, 224, 245))
+                  # text box with wrapped scene description
+                  words = scene["text"].split()
+                  lines, line = [], ""
+                  for word in words:
+                      test = (line + " " + word).strip()
+                      if d.textbbox((0,0), test, font=font_small)[2] > 1080:
+                          lines.append(line); line = word
+                      else: line = test
+                  if line: lines.append(line)
+                  for j, ln in enumerate(lines[:2]):
+                      d.text((64, 625+j*30), ln, font=font_small, fill=(245, 248, 252))
+                  img.save(folder / f"frame-{frame:04d}.png", optimize=True)
+              out = base / f"scene-{si:02d}.mp4"
+              import subprocess
+              subprocess.run([
+                  "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                  "-framerate", str(FPS), "-i", str(folder / "frame-%04d.png"),
+                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                  "-pix_fmt", "yuv420p", "-an", str(out)
+              ], check=True)
+              if not out.exists() or out.stat().st_size < 10000:
+                  raise SystemExit(f"Scene {si} render missing or too small.")
+          concat = base / "concat.txt"
+          with concat.open("w", encoding="utf-8") as f:
+              for si in range(1, len(data["scenes"])+1):
+                  f.write(f"file 'scene-{si:02d}.mp4'\n")
+          import subprocess
+          subprocess.run([
+              "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+              "-f", "concat", "-safe", "0", "-i", str(concat),
+              "-c", "copy", "-movflags", "+faststart",
+              str(base / "night-dart-character-animation.mp4")
+          ], check=True)
+          PY
+
+      - name: Generate subtitles and technical QC
+        run: |
+          set -euo pipefail
+          BASE="output/character-animation"
+          python3 - <<'PY'
+          import json, pathlib
+          base = pathlib.Path("output/character-animation")
+          data = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
+          def stamp(ms):
+              h, r = divmod(ms, 3600000); m, r = divmod(r, 60000); s, ms = divmod(r, 1000)
+              return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+          lines, cursor = [], 0
+          for i, scene in enumerate(data["scenes"], 1):
+              start = cursor; cursor += scene["duration_seconds"] * 1000
+              lines.extend([str(i), f"{stamp(start)} --> {stamp(cursor)}", scene["text"], ""])
+          (base / "subtitles.srt").write_text("\n".join(lines), encoding="utf-8")
+          PY
+          ffprobe -v error \
+            -show_entries format=duration,size:stream=codec_name,codec_type,width,height,r_frame_rate,pix_fmt \
+            -of json "$BASE/night-dart-character-animation.mp4" > "$BASE/video-report.json"
+          python3 - <<'PY'
+          import json, pathlib, sys
+          base = pathlib.Path("output/character-animation")
+          story = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
+          report = json.loads((base / "video-report.json").read_text(encoding="utf-8"))
+          streams = report.get("streams", [])
+          video = next((x for x in streams if x.get("codec_type") == "video"), None)
+          expected = story["scene_count"] * story["scene_seconds"]
+          actual = float(report.get("format", {}).get("duration", 0))
+          size = int(report.get("format", {}).get("size", 0))
+          errors = []
+          if story["scene_count"] < 2: errors.append("Multi-scene requirement failed")
+          if not video: errors.append("Video stream missing")
+          else:
+              if video.get("codec_name") != "h264": errors.append("Codec mismatch")
+              if (video.get("width"), video.get("height")) != (1280, 720): errors.append("Resolution mismatch")
+              if video.get("pix_fmt") != "yuv420p": errors.append("Pixel format mismatch")
+          if abs(actual - expected) > 1.0: errors.append("Duration mismatch")
+          if size < 20000: errors.append("MP4 unexpectedly small")
+          if not (base / "subtitles.srt").is_file(): errors.append("Subtitle missing")
+          result = {
+              "status": "PASS" if not errors else "FAILED",
+              "production_method": story["character"]["production_method"],
+              "character_design_lock": story["character"]["design_lock"],
+              "scene_count": story["scene_count"],
+              "expected_duration_seconds": expected,
+              "actual_duration_seconds": round(actual, 2),
+              "file_size_bytes": size,
+              "errors": errors
+          }
+          (base / "quality-report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+          print(json.dumps(result, indent=2))
+          if errors: sys.exit(1)
+          PY
+          ffmpeg -v error -i "$BASE/night-dart-character-animation.mp4" -f null -
+
+      - name: Package character animation
+        run: |
+          set -euo pipefail
+          cd output
+          zip -r NIGHT-DART-21-CHARACTER-ANIMATION.zip character-animation
+          unzip -t NIGHT-DART-21-CHARACTER-ANIMATION.zip
+
+      - name: Upload character animation artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: NIGHT-DART-21-CHARACTER-ANIMATION
+          path: |
+            output/NIGHT-DART-21-CHARACTER-ANIMATION.zip
+            output/character-animation/night-dart-character-animation.mp4
+            output/character-animation/subtitles.srt
+            output/character-animation/storyboard.json
+            output/character-animation/quality-report.json
+          retention-days: 3
