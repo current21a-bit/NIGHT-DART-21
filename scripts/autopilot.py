@@ -32,8 +32,8 @@ W, H = (720, 1280) if ratio == "9:16" else (1280, 720)
 FPS = 24
 API_HOST = ".".join(("generativelanguage", "googleapis", "com"))
 API_BASE = f"https://{API_HOST}/v1beta/models"
-TEXT_MODEL = clean(os.environ.get("TEXT_MODEL", ""), 80) or "gemini-2.5-flash"
-IMAGE_MODEL = clean(os.environ.get("IMAGE_MODEL", ""), 80) or "imagen-3.0-generate-002"
+TEXT_MODEL = clean(os.environ.get("TEXT_MODEL", ""), 80) or "gemini-3.5-flash-lite"
+IMAGE_MODEL = clean(os.environ.get("IMAGE_MODEL", ""), 80) or "gemini-2.5-flash-image"
 
 scenes = [
     {"vo": f"Pernah kepikiran soal {short_topic}?", "visual": f"establishing shot about {short_topic}"},
@@ -49,12 +49,18 @@ script_source, last_text_err = "local_procedural_fallback", (None if api_key els
 
 if api_key:
     try:
-        prompt = f"Buat JSON array tepat {scene_count} objek untuk video vertikal '{preset_key}' tentang: {topic}. Alur: {PRESETS[preset_key]['rule']} Latar: {setting_lock}. Karakter: {char_key}. Key wajib: 'vo' (bahasa Indonesia lisan 8-13 kata, tanpa emoji) dan 'visual' (bahasa Inggris, 1 adegan konkret, tanpa teks). Balas JSON murni."
+        prompt = (
+            f"Buat JSON array tepat {scene_count} objek untuk video vertikal '{preset_key}' tentang: {topic}. "
+            f"Alur: {PRESETS[preset_key]['rule']} Latar: {setting_lock}. Karakter: {char_key}. "
+            f"Wajib langsung jawab intinya sejak adegan 2 dengan alasan konkret, bukan basa-basi. "
+            f"Adegan terakhir wajib kasih kesimpulan tegas. "
+            f"Key wajib: 'vo' (bahasa Indonesia lisan 14-20 kata, tanpa emoji) dan 'visual' (bahasa Inggris, 1 adegan konkret, tanpa teks). Balas JSON murni."
+        )
         payload = post_json(f"{API_BASE}/{TEXT_MODEL}:generateContent", {"contents": [{"parts": [{"text": prompt}]}]}, api_key, 40)
         raw = re.sub(r"^```(?:json)?|```$", "", payload["candidates"][0]["content"]["parts"][0]["text"].strip(), flags=re.MULTILINE).strip()
         parsed = json.loads(raw)
         if isinstance(parsed, list) and len(parsed) == scene_count:
-            cand = [{"vo": clean(x.get("vo", ""), 140), "visual": clean(x.get("visual", ""), 280)} for x in parsed]
+            cand = [{"vo": clean(x.get("vo", ""), 200), "visual": clean(x.get("visual", ""), 280)} for x in parsed]
             if all(c["vo"] and c["visual"] for c in cand):
                 scenes, script_source, last_text_err = cand, TEXT_MODEL, None
     except Exception as err:
@@ -73,7 +79,8 @@ for i, sc in enumerate(scenes, 1):
         image_sources.append("local_asset")
     elif use_ai_images and api_key and not ai_quota_dead:
         try:
-            generate_ai_image(f"{API_BASE}/{IMAGE_MODEL}:predict", f"{style_bible}. {sc['visual']}. No text, no letters, no watermark.", ratio, api_key, W, H, still)
+            img_prompt = f"{style_bible}. {sc['visual']}. No text, no letters, no watermark."
+            generate_ai_image(f"{API_BASE}/{IMAGE_MODEL}:generateContent", img_prompt, ratio, api_key, W, H, still)
             image_sources.append(IMAGE_MODEL)
             if i < len(scenes):
                 time.sleep(8)
