@@ -341,7 +341,21 @@ jobs:
         run: |
           set -euo pipefail
           cd output
-          zip -r NIGHT-DART-21-CHARACTER-ANIMATION.zip character-animation
+          ffmpeg -hide_banner -loglevel error -y \
+            -ss 1 -i character-animation/night-dart-character-animation.mp4 \
+            -frames:v 1 -q:v 2 character-animation/thumbnail.jpg
+          test -s character-animation/thumbnail.jpg
+          zip -9 NIGHT-DART-21-CHARACTER-ANIMATION.zip \
+            character-animation/night-dart-character-animation.mp4 \
+            character-animation/thumbnail.jpg \
+            character-animation/subtitles.srt \
+            character-animation/storyboard.json \
+            character-animation/narration-script.txt \
+            character-animation/video-report.json \
+            character-animation/quality-report.json \
+            character-animation/contact-sheet.jpg \
+            character-animation/audio-report.json \
+            character-animation/visual-qc-report.json
           unzip -t NIGHT-DART-21-CHARACTER-ANIMATION.zip
 
       - name: Upload character animation artifact
@@ -353,6 +367,7 @@ jobs:
             output/character-animation/night-dart-character-animation.mp4
             output/character-animation/subtitles.srt
             output/character-animation/storyboard.json
+            output/character-animation/thumbnail.jpg
             output/character-animation/quality-report.json
             output/character-animation/contact-sheet.jpg
             output/character-animation/audio-report.json
