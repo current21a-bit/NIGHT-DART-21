@@ -1,0 +1,227 @@
+name: NIGHT DART 21 - Autopilot Studio
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "1 ide/topik saja"
+        required: true
+        type: string
+        default: "Kenapa lampu minimarket tetap terang tengah malam"
+      mode:
+        description: "Gaya render lokal"
+        required: true
+        type: choice
+        options:
+          - "kinetic_typo"
+          - "data_bars"
+          - "character_2d"
+        default: "kinetic_typo"
+      aspect_ratio:
+        description: "Rasio video"
+        required: true
+        type: choice
+        options:
+          - "9:16"
+          - "16:9"
+        default: "9:16"
+      seconds_per_scene:
+        description: "Durasi per adegan (detik)"
+        required: true
+        type: choice
+        options:
+          - "4"
+          - "5"
+          - "6"
+        default: "4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: night-dart-autopilot-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  autopilot:
+    name: One-click storyboard, render, audio, and audit (US$0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install local tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3-pil fonts-dejavu-core espeak-ng zip unzip
+
+      - name: Build, render, mix audio, and verify
+        env:
+          TOPIC: ${{ inputs.topic }}
+          MODE: ${{ inputs.mode }}
+          RATIO: ${{ inputs.aspect_ratio }}
+          SEC: ${{ inputs.seconds_per_scene }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, math, os, re, subprocess, textwrap, urllib.request
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageFont
+
+          clean = lambda s, n: re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 .,!?()&'=:_-]", "", s)).strip()[:n]
+          topic = clean(os.environ["TOPIC"], 120) or "NIGHT DART 21"
+          mode = os.environ["MODE"]
+          ratio = os.environ["RATIO"]
+          sec = int(os.environ["SEC"])
+          W, H = (720, 1280) if ratio == "9:16" else (1280, 720)
+          FPS = 24
+
+          beats = [
+              f"Hook: {topic}",
+              "Detail kecil yang sering terlewat.",
+              "Alasan praktis di balik polanya.",
+              "Ringkasan: amati ulang di sekitar kita."
+          ]
+          script_source = "local_deterministic_template"
+          api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+          if api_key:
+              try:
+                  url = f"https://googleapis.com{api_key}"
+                  body = json.dumps({
+                      "contents": [{
+                          "parts": [{
+                              "text": f"Tulis tepat 4 kalimat pendek bahasa Indonesia tentang: {topic}. Pisahkan dengan || tanpa nomor."
+                          }]
+                      }]
+                  }).encode("utf-8")
+                  req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      payload = json.loads(resp.read().decode("utf-8"))
+                  raw_text = payload["candidates"][0]["content"]["parts"][0]["text"]
+                  cand = [clean(x, 120) for x in raw_text.split("||") if clean(x, 120)]
+                  if len(cand) == 4:
+                      beats = cand
+                      script_source = "gemini_free_tier_text_with_local_render"
+              except Exception:
+                  script_source = "local_fallback_after_api_limit_or_error"
+
+          base = Path("output/autopilot")
+          frames_root = base / "frames"
+          frames_root.mkdir(parents=True, exist_ok=True)
+
+          font_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 46 if ratio == "9:16" else 52)
+          font_md = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 26)
+          font_sm = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
+
+          def fmt_srt(t):
+              ms = int(round(t * 1000))
+              h, ms = divmod(ms, 3600000)
+              m, ms = divmod(ms, 60000)
+              s, ms = divmod(ms, 1000)
+              return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+          clips, voices, srt_lines = [], [], []
+          cursor = 0.0
+
+          for i, line in enumerate(beats, 1):
+              sdir = frames_root / f"s{i:02d}"
+              sdir.mkdir(parents=True, exist_ok=True)
+              total_f = sec * FPS
+              for f in range(total_f):
+                  u = f / max(1, total_f - 1)
+                  ease = 1.0 - (1.0 - u) ** 3
+                  img = Image.new("RGB", (W, H), (12, 18, 34))
+                  d = ImageDraw.Draw(img)
+                  d.rectangle((0, 0, W, 10), fill=(34, 211, 238))
+                  d.text((44, 38), f"NIGHT DART 21 | {mode} | {i}/{len(beats)}", fill=(148, 163, 184), font=font_sm)
+
+                  if mode == "data_bars":
+                      vals = [35, 60, 82, 100]
+                      for bi, val in enumerate(vals):
+                          by = int(H * 0.24) + bi * 110
+                          grow = ease if bi < i else 0.12
+                          fw = int((W - 120) * (val / 100.0) * grow)
+                          col = (34, 211, 238) if bi + 1 == i else (51, 65, 85)
+                          d.text((52, by), beats[bi][:34], fill=(226, 232, 240), font=font_sm)
+                          d.rectangle((52, by + 34, W - 68, by + 66), fill=(30, 41, 59))
+                          d.rectangle((52, by + 34, 52 + max(8, fw), by + 66), fill=col)
+                  elif mode == "character_2d":
+                      bob = int(7 * math.sin(2 * math.pi * (f / FPS) * 1.2))
+                      cx, cy = W // 2, int(H * 0.50) + bob
+                      d.rectangle((0, int(H * 0.72), W, H), fill=(20, 30, 52))
+                      d.rounded_rectangle((cx - 48, cy - 50, cx + 48, cy + 100), radius=24, fill=(28, 57, 86))
+                      d.rectangle((cx - 42, cy - 54, cx + 42, cy - 30), fill=(34, 211, 238))
+                      d.ellipse((cx - 55, cy - 155, cx + 55, cy - 45), fill=(235, 177, 116))
+                      d.pieslice((cx - 57, cy - 159, cx + 57, cy - 75), 180, 360, fill=(17, 43, 59))
+                      d.ellipse((cx - 22, cy - 106, cx - 10, cy - 92), fill=(25, 35, 48))
+                      d.ellipse((cx + 10, cy - 106, cx + 22, cy - 92), fill=(25, 35, 48))
+                      d.text((48, H - 120), line[:44], fill=(241, 245, 249), font=font_md)
+                  else:
+                      wrap_w = 18 if ratio == "9:16" else 28
+                      wrapped = textwrap.wrap(line, width=wrap_w)[:5]
+                      y0 = int(H * 0.34 + (1.0 - ease) * 40)
+                      for li, wline in enumerate(wrapped):
+                          d.text((52, y0 + li * 64), wline, fill=(241, 245, 249), font=font_lg)
+                      d.rectangle((52, H - 104, 52 + int((W - 104) * u), H - 92), fill=(34, 211, 238))
+
+                  img.save(sdir / f"f-{f:04d}.png")
+
+              clip = base / f"scene-{i:02d}.mp4"
+              subprocess.run([
+                  "ffmpeg", "-y", "-v", "error",
+                  "-framerate", str(FPS),
+                  "-i", str(sdir / "f-%04d.png"),
+                  "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                  str(clip)
+              ], check=True)
+              clips.append(clip)
+
+              raw_w = base / f"v-{i:02d}-raw.wav"
+              pad_w = base / f"v-{i:02d}.wav"
+              subprocess.run(["espeak-ng", "-v", "id", "-s", "145", "-w", str(raw_w), line], check=True)
+              subprocess.run([
+                  "ffmpeg", "-y", "-v", "error",
+                  "-i", str(raw_w),
+                  "-af", f"apad=whole_dur={sec}",
+                  "-t", str(sec),
+                  "-ar", "44100", "-ac", "1",
+                  str(pad_w)
+              ], check=True)
+              voices.append(pad_w)
+
+              srt_lines.append(f"{i}\n{fmt_srt(cursor)} --> {fmt_srt(cursor + sec)}\n{line}\n")
+              cursor += sec
+
+          (base / "concat-v.txt").write_text("".join(f"file '{c.name}'\n" for c in clips), encoding="utf-8")
+          (base / "concat-a.txt").write_text("".join(f"file '{v.name}'\n" for v in voices), encoding="utf-8")
+          (base / "subtitles.srt").write_text("\n".join(srt_lines), encoding="utf-8")
+
+          subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(base / "concat-v.txt"), "-c", "copy", str(base / "video.mp4")], check=True)
+          subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(base / "concat-a.txt"), "-c", "copy", str(base / "voice.wav")], check=True)
+          subprocess.run([
+              "ffmpeg", "-y", "-v", "error",
+              "-i", str(base / "video.mp4"),
+              "-i", str(base / "voice.wav"),
+              "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+              "-shortest", "-movflags", "+faststart",
+              str(base / "final.mp4")
+          ], check=True)
+          subprocess.run([
+              "ffmpeg", "-y", "-v", "error",
+              "-i", str(base / "final.mp4"),
+              "-vf", f"fps={len(beats)}/{sec * len(beats):.3f},scale=320:-1,tile={len(beats)}x1",
+              "-frames:v", "1",
+              str(base / "contact-sheet.jpg")
+          ], check=True)
+
+          probe = json.loads(subprocess.check_output([
+              "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(base / "final.mp4")
+          ], text=True))
