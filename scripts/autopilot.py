@@ -4,9 +4,9 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from PIL import Image
+from autopilot_assets import find_scene_clip, find_scene_image, prepare_clip, prepare_image
 from autopilot_config import CHARACTERS, MOTIONS, PRESETS, VISUAL_STYLES, VOICES, resolve_character
-from autopilot_media import fit_canvas, generate_ai_image, post_json, probe_json, synthesize_voice
+from autopilot_media import generate_ai_image, post_json, probe_json, synthesize_voice
 from autopilot_render import mux_and_qc
 from autopilot_stage import render_actor_clip
 
@@ -95,7 +95,7 @@ if api_key:
     except Exception as err:
         last_text_err = str(err)[:220]
 
-base, local_assets = Path("output/autopilot"), Path("assets/scenes")
+base = Path("output/autopilot")
 base.mkdir(parents=True, exist_ok=True)
 clips, voices, prompt_lines, image_sources, clip_durs = [], [], [], [], []
 tts_engines, xfade, last_image_err, ai_quota_dead = set(), 0.25, None, False
@@ -113,14 +113,18 @@ for i, sc in enumerate(scenes, 1):
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(raw_audio), "-af", f"apad=whole_dur={step_dur:.3f}", "-t", f"{step_dur:.3f}", "-ar", "44100", "-ac", "1", str(pad_w)], check=True)
     voices.append(pad_w)
 
-    still, manual_file = base / f"scene-{i:02d}.png", local_assets / f"scene-{i:02d}.png"
+    still = base / f"scene-{i:02d}.png"
     clip = base / f"scene-{i:02d}.mp4"
+    local_clip = find_scene_clip(i)
+    local_img = find_scene_image(i)
     use_still = False
 
-    if manual_file.exists():
-        with Image.open(manual_file) as img:
-            fit_canvas(img, W, H).save(still)
-        image_sources.append("local_asset")
+    if local_clip:
+        prepare_clip(local_clip, clip_dur, W, H, FPS, clip)
+        image_sources.append(f"local_clip:{local_clip.name}")
+    elif local_img:
+        prepare_image(local_img, W, H, still)
+        image_sources.append(f"local_asset:{local_img.name}")
         use_still = True
     elif use_ai_images and api_key and not ai_quota_dead:
         try:
@@ -139,7 +143,7 @@ for i, sc in enumerate(scenes, 1):
         zoom_expr = MOTIONS[motion_key][0] if i % 2 else MOTIONS[motion_key][1]
         x_expr = (f"(iw-iw/zoom)*on/{total_f}" if i % 2 else f"(iw-iw/zoom)*(1-on/{total_f})") if motion_key == "geser_sinematik" else "iw/2-(iw/zoom/2)"
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(still), "-vf", f"scale={W*2}:{H*2}:force_original_aspect_ratio=increase,crop={W*2}:{H*2},zoompan=z='{zoom_expr}':x='{x_expr}':y='ih/2-(ih/zoom/2)':d={total_f}:s={W}x{H}:fps={FPS},format=yuv420p", "-t", f"{clip_dur:.3f}", "-c:v", "libx264", "-movflags", "+faststart", str(clip)], check=True)
-    else:
+    elif not local_clip:
         render_actor_clip(preset_key, style_key, char_key, i, clip_dur, W, H, FPS, pad_w, clip)
         image_sources.append(f"actor:{style_key}:{char_key}")
 
@@ -148,7 +152,14 @@ for i, sc in enumerate(scenes, 1):
 
 mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, {
     "recipe": {"preset": preset_key, "setting": setting_lock, "visual_style": style_key, "character": char_key, "motion": motion_key, "voice": voice_key},
-    "video_format": video_format, "episode_tag": episode_tag,
-    "topic": topic, "scenes": scenes, "gemini_key_present": bool(api_key), "use_ai_images": use_ai_images,
-    "script_source": script_source, "tts_engines": tts_engines, "last_text_err": last_text_err, "last_image_err": last_image_err,
+    "video_format": video_format,
+    "episode_tag": episode_tag,
+    "topic": topic,
+    "scenes": scenes,
+    "gemini_key_present": bool(api_key),
+    "use_ai_images": use_ai_images,
+    "script_source": script_source,
+"tts_engines": tts_engines,
+"last_text_err": last_text_err,
+"last_image_err": last_image_err,
 })
