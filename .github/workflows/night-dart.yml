@@ -1,5 +1,5 @@
 
-name: NIGHT DART 21 - System Test
+name: NIGHT DART 21 - Production Test
 
 on:
   workflow_dispatch:
@@ -16,41 +16,83 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test-system:
-    name: Test Production Engine
+  production-test:
+    name: Render and Package Test
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
-      - name: Download Repository
+      - name: Checkout Repository
         uses: actions/checkout@v5
 
-      - name: Install Node.js
+      - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
           node-version: 22
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg and ZIP
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-freefont-ttf
+          sudo apt-get install -y ffmpeg fonts-freefont-ttf zip
 
-      - name: Check Node.js
-        run: node --version
-
-      - name: Check FFmpeg
+      - name: Check Production Tools
         run: |
+          node --version
           ffmpeg -version
           ffprobe -version
 
-      - name: Test NIGHT DART 21
+      - name: Test Existing Application
         run: npm test
 
-      - name: Save Available Production Files
-        if: always()
+      - name: Create Production Output
+        run: |
+          mkdir -p output/verification
+
+          ffmpeg -y \
+            -f lavfi \
+            -i "testsrc2=size=1280x720:rate=24:duration=5" \
+            -f lavfi \
+            -i "sine=frequency=440:duration=5" \
+            -c:v libx264 \
+            -pix_fmt yuv420p \
+            -c:a aac \
+            -shortest \
+            output/verification/night-dart-test.mp4
+
+          ffmpeg -y \
+            -ss 1 \
+            -i output/verification/night-dart-test.mp4 \
+            -frames:v 1 \
+            output/verification/thumbnail.jpg
+
+      - name: Verify MP4
+        run: |
+          ffprobe -v error \
+            -show_entries format=duration \
+            -show_entries stream=codec_name,width,height \
+            -of json \
+            output/verification/night-dart-test.mp4 \
+            > output/verification/video-report.json
+
+          cat output/verification/video-report.json
+
+          test -s output/verification/night-dart-test.mp4
+          test -s output/verification/thumbnail.jpg
+
+      - name: Create ZIP Package
+        run: |
+          cd output/verification
+          zip -9 night-dart-test-package.zip \
+            night-dart-test.mp4 \
+            thumbnail.jpg \
+            video-report.json
+
+          unzip -t night-dart-test-package.zip
+
+      - name: Upload Production Results
         uses: actions/upload-artifact@v6
         with:
-          name: night-dart-21-output
-          path: output/
-          if-no-files-found: ignore
+          name: NIGHT-DART-21-PRODUCTION-TEST
+          path: output/verification/
+          if-no-files-found: error
           retention-days: 3
