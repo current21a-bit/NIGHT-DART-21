@@ -98,15 +98,15 @@ async function makeContactSheet(ffmpegPath, videoPath, outputPath, duration, sce
     }
 
     fs.rmSync(outputPath, { force: true });
-    const inputs = samples.flatMap((sample) => ["-i", sample]);
-    const stack = `${samples.map((_, index) => `[${index}:v]`).join("")}hstack=inputs=${samples.length}[sheet]`;
-    await execFileAsync(ffmpegPath, [
-      "-hide_banner", "-loglevel", "error", "-y",
-      ...inputs,
-      "-filter_complex", stack,
-      "-map", "[sheet]", "-frames:v", "1", "-q:v", "2",
-      outputPath
-    ], { timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+    const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", samples[0]];
+    if (samples.length === 1) {
+      args.push("-frames:v", "1", "-q:v", "2", outputPath);
+    } else {
+      const inputs = samples.slice(1).flatMap((sample) => ["-i", sample]);
+      const stack = `${samples.map((_, index) => `[${index}:v]`).join("")}hstack=inputs=${samples.length}[sheet]`;
+      args.push(...inputs, "-filter_complex", stack, "-map", "[sheet]", "-frames:v", "1", "-q:v", "2", outputPath);
+    }
+    await execFileAsync(ffmpegPath, args, { timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
     if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
       throw new Error("FFmpeg did not create a non-empty contact sheet.");
     }

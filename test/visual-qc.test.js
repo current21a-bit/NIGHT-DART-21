@@ -146,6 +146,34 @@ test("visual QC samples real scene frames and reports missing audio accurately",
       }
     });
 
+    test("visual QC creates a contact sheet for a one-scene video", {
+      skip: mediaToolsAvailable ? false : "requires FFmpeg and ffprobe"
+    }, async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "night-dart-one-scene-qc-test-"));
+      const videoPath = path.join(directory, "single-scene.mp4");
+      try {
+        execFileSync("ffmpeg", [
+          "-hide_banner", "-loglevel", "error", "-y",
+          "-f", "lavfi", "-i", "color=c=purple:s=320x180:r=12:d=1",
+          "-c:v", "libx264", "-pix_fmt", "yuv420p", videoPath
+        ], { stdio: "ignore" });
+        const result = await runVisualQc({
+          videoPath,
+          outputDirectory: directory,
+          sceneCount: 1,
+          expectedDurationSeconds: 1,
+          expectedWidth: 320,
+          expectedHeight: 180,
+          expectedFrameRate: 12
+        });
+        assert.equal(result.visualReport.contactSheet.status, "PASS");
+        assert.equal(result.visualReport.sampleFrameCount, 1);
+        assert.ok(fs.statSync(path.join(directory, "contact-sheet.jpg")).size > 0);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
     assert.equal(result.visualReport.status, "WARNING");
     assert.equal(result.visualReport.contactSheet.status, "PASS");
     assert.equal(result.visualReport.sampleFrameCount, 2);
