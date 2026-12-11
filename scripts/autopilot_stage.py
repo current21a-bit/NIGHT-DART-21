@@ -1,170 +1,208 @@
+import base64
 import math
 import subprocess
 import wave
-from PIL import Image, ImageDraw, ImageFilter
+from autopilot_assets import find_character_rig
 
-PALETTES = {
-    "fakta_unik": ((18, 28, 52), (42, 66, 108), (251, 191, 36)),
-    "health_talk": ((15, 46, 54), (32, 88, 96), (110, 231, 183)),
-    "objek_berbicara": ((34, 22, 56), (74, 42, 104), (244, 114, 182)),
-    "cerita_mini": ((16, 24, 42), (46, 58, 88), (56, 189, 248)),
-    "edukasi": ((22, 32, 52), (48, 68, 102), (163, 230, 53)),
-    "komedi": ((52, 24, 24), (108, 48, 38), (253, 224, 71)),
-    "misteri_kota": ((11, 15, 28), (30, 38, 62), (245, 158, 11)),
-    "sejarah_kilat": ((44, 30, 20), (88, 62, 40), (251, 191, 36)),
-    "kuliner_nusantara": ((52, 22, 16), (112, 46, 28), (253, 186, 116)),
-    "psikologi_harian": ((24, 32, 48), (56, 68, 94), (196, 181, 253)),
+THEMES = {
+    "fakta_unik": ("#13203d", "#2c4a7c", "#fbbf24", "street"),
+    "health_talk": ("#0e2f38", "#205d68", "#6ee7b7", "desk"),
+    "objek_berbicara": ("#1f1438", "#4d2b73", "#f472b6", "chiller"),
+    "cerita_mini": ("#101a2e", "#2d3f63", "#38bdf8", "street"),
+    "edukasi": ("#162238", "#314970", "#a3e635", "desk"),
+    "komedi": ("#361717", "#6f3126", "#fde047", "street"),
+    "misteri_kota": ("#0b101d", "#202b47", "#f59e0b", "street"),
+    "sejarah_kilat": ("#2b1d13", "#5c4028", "#fbbf24", "desk"),
+    "kuliner_nusantara": ("#361610", "#73301c", "#fdba74", "cart"),
+    "psikologi_harian": ("#182032", "#3a4866", "#c4b5fd", "desk"),
 }
 
-BODY_COLORS = {
-    "maskot_benda": (244, 114, 182),
-    "kurir_kota": (250, 204, 21),
-    "penjaga_toko": (52, 211, 153),
-    "dokter_santai": (226, 232, 240),
-    "pelajar_kepo": (96, 165, 250),
-    "kucing_kampung": (251, 146, 60),
-    "skeleton_lucu": (241, 245, 249),
-    "koki_gerobak": (248, 250, 252),
-    "detektif_malam": (148, 163, 184),
-    "tanpa_karakter": (56, 189, 248),
+FUR = {
+    "kucing_kampung": ("#f97316", "#fed7aa"),
+    "maskot_benda": ("#ec4899", "#fbcfe8"),
+    "kurir_kota": ("#eab308", "#1e3a8a"),
+    "penjaga_toko": ("#10b981", "#d1fae5"),
+    "dokter_santai": ("#e2e8f0", "#0f766e"),
+    "pelajar_kepo": ("#60a5fa", "#dbeafe"),
+    "skeleton_lucu": ("#f1f5f9", "#334155"),
+    "koki_gerobak": ("#f8fafc", "#ea580c"),
+    "detektif_malam": ("#94a3b8", "#1e293b"),
+    "tanpa_karakter": ("#38bdf8", "#bae6fd"),
 }
 
-STYLE_TO_MODE = {
-    "diorama_3d": "3d_shaded",
-    "pixar_clean": "3d_shaded",
-    "anime_malam": "anime_cel",
-    "dokumenter_hangat": "stopmotion_paper",
-    "komik_tegas": "komik_halftone",
+STYLE_MODES = {
+    "animasi_2d": ("outline", 1, 1.0),
+    "animasi_3d": ("glow", 1, 1.0),
+    "cinema_3d_depth": ("depth", 1, 1.5),
+    "anime_malam": ("outline", 1, 1.15),
+    "komik_tegas": ("halftone", 1, 1.0),
+    "stopmotion_kertas": ("paper", 3, 1.0),
+    "claymation": ("glow", 2, 1.0),
+    "voxel_3d": ("grid", 2, 1.0),
+    "pixel_art": ("pixel", 2, 1.0),
+    "cat_air": ("soft", 1, 0.9),
+    "wayang_siluet": ("silhouette", 2, 1.0),
 }
-
-_clamp = lambda v: max(0, min(255, int(v)))
-_shade = lambda c, f: tuple(_clamp(x * f) for x in c)
 
 def _envelope(wav_path, frames, fps):
     with wave.open(str(wav_path), "rb") as wf:
-        raw = wf.readframes(wf.getnframes())
-        rate = wf.getframerate()
+        raw, rate = wf.readframes(wf.getnframes()), wf.getframerate()
     step = max(1, int(rate / fps))
     vals, prev = [], 0.0
     for f in range(frames):
         chunk = raw[f * step * 2:(f + 1) * step * 2]
-        if not chunk:
-            cur = 0.0
-        else:
-            samples = [int.from_bytes(chunk[j:j + 2], "little", signed=True) for j in range(0, len(chunk) - 1, 2)]
-            cur = min(1.0, (sum(abs(s) for s in samples) / max(1, len(samples))) / 6200.0)
+        samples = [int.from_bytes(chunk[j:j + 2], "little", signed=True) for j in range(0, len(chunk) - 1, 2)]
+        cur = min(1.0, (sum(abs(s) for s in samples) / max(1, len(samples))) / 6000.0) if samples else 0.0
         prev = prev * 0.45 + cur * 0.55
         vals.append(prev)
     return vals
 
-def _build_backdrop(w, h, top_c, bot_c, accent, mode):
-    bg = Image.new("RGB", (w, h), top_c)
-    d = ImageDraw.Draw(bg)
-    for y in range(0, h, 6):
-        m = y / h
-        c = tuple(int(top_c[k] * (1 - m) + bot_c[k] * m) for k in range(3))
-        d.rectangle((0, y, w, y + 6), fill=c)
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse((int(w * 0.12), int(h * 0.10), int(w * 0.88), int(h * 0.56)), fill=(*accent, 52))
-    for bx, by, br in ((0.18, 0.24, 42), (0.82, 0.20, 56), (0.76, 0.42, 34), (0.22, 0.46, 28)):
-        gd.ellipse((int(w * bx) - br, int(h * by) - br, int(w * bx) + br, int(h * by) + br), fill=(*accent, 42))
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=28))
-    bg = Image.alpha_composite(bg.convert("RGBA"), glow).convert("RGB")
-    d = ImageDraw.Draw(bg)
-    if mode == "komik_halftone":
-        dot_c = _shade(bot_c, 1.24)
-        for yy in range(44, int(h * 0.70), 38):
-            for xx in range(32, w, 38):
-                d.ellipse((xx - 4, yy - 4, xx + 4, yy + 4), fill=dot_c)
-    for k in range(4):
-        bx = int(k * w * 0.27) - 30
-        bw, bh = int(w * 0.24), int(h * (0.19 + (k % 3) * 0.06))
-        y0, y1 = int(h * 0.72) - bh, int(h * 0.72)
-        if mode == "stopmotion_paper":
-            d.rectangle((bx + 12, y0 + 12, bx + bw + 12, y1 + 12), fill=(6, 9, 16))
-        d.rectangle((bx, y0, bx + bw, y1), fill=_shade(top_c, 0.92), outline=(12, 16, 26) if mode in ("komik_halftone", "anime_cel") else None, width=4)
-        d.rectangle((bx + 22, y0 + 26, bx + 56, y0 + 60), fill=accent)
-    d.rectangle((0, int(h * 0.72), w, h), fill=(10, 14, 24))
-    d.rectangle((0, int(h * 0.72), w, int(h * 0.72) + 5), fill=_shade(accent, 0.65))
-    return bg
+def _b64(path):
+    return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
-def render_actor_clip(preset_key, style_key, char_key, idx, dur, w, h, fps, wav_path, out_mp4):
-    mode = STYLE_TO_MODE.get(style_key, "2d_flat")
-    top_c, bot_c, accent = PALETTES.get(preset_key, PALETTES["fakta_unik"])
-    body = BODY_COLORS.get(char_key, (56, 189, 248))
-    sw, sh = int(w * 1.5), int(h * 1.5)
+def _props_svg(kind, accent):
+    if kind == "chiller":
+        return (
+            f'<rect x="52" y="170" width="616" height="710" rx="28" fill="#0f172a" stroke="{accent}" stroke-opacity="0.45" stroke-width="4"/>'
+            '<rect x="86" y="210" width="262" height="630" rx="16" fill="#1e293b" fill-opacity="0.85"/>'
+            '<rect x="372" y="210" width="262" height="630" rx="16" fill="#1e293b" fill-opacity="0.85"/>'
+            '<line x1="86" y1="390" x2="634" y2="390" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="6"/>'
+            '<line x1="86" y1="570" x2="634" y2="570" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="6"/>'
+            f'<rect x="115" y="305" width="52" height="82" rx="10" fill="{accent}" fill-opacity="0.75"/>'
+            '<rect x="182" y="320" width="48" height="67" rx="10" fill="#e2e8f0" fill-opacity="0.8"/>'
+        )
+    if kind == "desk":
+        return (
+            f'<ellipse cx="540" cy="280" rx="160" ry="120" fill="{accent}" fill-opacity="0.22"/>'
+            '<rect x="40" y="840" width="640" height="240" rx="22" fill="#1e1b18"/>'
+            f'<rect x="470" y="690" width="130" height="150" rx="14" fill="#334155" stroke="{accent}" stroke-width="3"/>'
+        )
+    if kind == "cart":
+        return (
+            f'<rect x="70" y="220" width="580" height="88" rx="18" fill="{accent}" fill-opacity="0.82"/>'
+            '<rect x="95" y="308" width="16" height="580" fill="#475569"/>'
+            '<rect x="609" y="308" width="16" height="580" fill="#475569"/>'
+            '<rect x="60" y="830" width="600" height="220" rx="20" fill="#292524"/>'
+        )
+    return (
+        f'<circle cx="150" cy="260" r="95" fill="{accent}" fill-opacity="0.20"/>'
+        f'<circle cx="575" cy="340" r="120" fill="{accent}" fill-opacity="0.16"/>'
+        '<rect x="48" y="420" width="175" height="470" rx="14" fill="#0f172a" fill-opacity="0.82"/>'
+        '<rect x="495" y="370" width="180" height="520" rx="14" fill="#0f172a" fill-opacity="0.82"/>'
+    )
+
+def _actor_svg(char_key, accent, amp, blink, t):
+    main, sub = FUR.get(char_key, ("#38bdf8", "#bae6fd"))
+    mouth_h = 8 + int(amp * 34)
+    eye_scale = 0.12 if blink else 1.0
+    px = round(math.sin(t * 1.6) * 5, 1)
+    ears = (
+        f'<polygon points="-86,-78 -56,-162 -16,-102" fill="{main}"/>'
+        f'<polygon points="86,-78 56,-162 16,-102" fill="{main}"/>'
+        if char_key == "kucing_kampung"
+        else ""
+    )
+    return f"""
+    <svg viewBox="-220 -200 440 520" width="440" height="520">
+      <defs>
+        <radialGradient id="fur" cx="35%" cy="28%" r="72%">
+          <stop offset="0%" stop-color="{sub}"/>
+          <stop offset="55%" stop-color="{main}"/>
+          <stop offset="100%" stop-color="#0f172a"/>
+        </radialGradient>
+      </defs>
+      <ellipse cx="0" cy="282" rx="126" ry="22" fill="#020617" fill-opacity="0.62"/>
+      <rect x="-112" y="64" width="224" height="205" rx="76" fill="url(#fur)" stroke="{accent}" stroke-opacity="0.45" stroke-width="4"/>
+      {ears}
+      <ellipse cx="0" cy="-12" rx="104" ry="96" fill="url(#fur)" stroke="{accent}" stroke-opacity="0.55" stroke-width="4"/>
+      <g transform="translate(-38,-24) scale(1,{eye_scale})">
+        <ellipse cx="0" cy="0" rx="20" ry="22" fill="#fff"/>
+        <circle cx="{px}" cy="1" r="10" fill="#0f172a"/>
+        <circle cx="{px - 3}" cy="-4" r="3.5" fill="#fff"/>
+      </g>
+      <g transform="translate(38,-24) scale(1,{eye_scale})">
+        <ellipse cx="0" cy="0" rx="20" ry="22" fill="#fff"/>
+        <circle cx="{px}" cy="1" r="10" fill="#0f172a"/>
+        <circle cx="{px - 3}" cy="-4" r="3.5" fill="#fff"/>
+      </g>
+      <rect x="-26" y="24" width="52" height="{mouth_h}" rx="12" fill="#1e101c"/>
+    </svg>"""
+
+def _shot_transform(shot, idx):
+    s = str(shot).lower()
+    if "extreme" in s:
+        return 1.38, -2, 8
+    if "close" in s:
+        return 1.22, -4 if idx % 2 else 4, 4
+    if "over" in s:
+        return 1.14, -11 if idx % 2 else 11, 2
+    if "wide" in s:
+        return 0.94, 8 if idx % 2 else -8, -2
+    return 1.05, 5 if idx % 2 else -5, 0
+
+def render_actor_clip(preset_key, style_key, char_key, idx, dur, w, h, fps, wav_path, out_mp4, shot="medium"):
+    from playwright.sync_api import sync_playwright
+
+    top_c, bot_c, accent, prop_kind = THEMES.get(preset_key, THEMES["fakta_unik"])
+    look, step_hold, drift_mult = STYLE_MODES.get(style_key, ("glow", 1, 1.0))
+    fx = {
+        "pixel": "image-rendering:pixelated;filter:contrast(1.18) saturate(1.15);",
+        "silhouette": "filter:contrast(1.35) brightness(0.82);",
+        "soft": "filter:saturate(0.82) contrast(0.94);",
+        "halftone": "filter:contrast(1.22);",
+    }.get(look, "")
+    actor_fx = f"filter:brightness(0.12) drop-shadow(0 0 22px {accent});" if look == "silhouette" else ""
+
     frames = max(12, int(round(dur * fps)))
-    step_hold = 3 if mode == "stopmotion_paper" else 1
     levels = _envelope(wav_path, frames, fps)
-    outline = (15, 23, 42) if mode in ("komik_halftone", "anime_cel") else None
-    bg_base = _build_backdrop(sw, sh, top_c, bot_c, accent, mode)
+    rig = find_character_rig(char_key)
+    rig_b64 = {k: _b64(v) for k, v in rig.items()} if rig else None
+    scale, tx, ty = _shot_transform(shot, idx)
+
+    html = f"""<!doctype html><html><body style="margin:0;overflow:hidden;background:{top_c}">
+    <div id="cam" style="position:relative;width:{w}px;height:{h}px;transform-origin:50% 42%;{fx}
+      background:radial-gradient(circle at 50% 28%, {bot_c}, {top_c} 70%, #070b14)">
+      <svg viewBox="0 0 720 1280" style="position:absolute;inset:0;width:100%;height:100%">{_props_svg(prop_kind, accent)}</svg>
+      <div style="position:absolute;left:0;right:0;bottom:0;height:28%;background:linear-gradient(180deg,#0b1120,#050811);border-top:3px solid {accent}66"></div>
+      <div id="actor" style="position:absolute;left:50%;top:43%;transform:translate(-50%,-50%);{actor_fx}"></div>
+      <div style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle,transparent 52%,rgba(2,6,14,.62) 100%)"></div>
+    </div></body></html>"""
 
     cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps),
+        "ffmpeg", "-y", "-v", "error", "-f", "image2pipe", "-vcodec", "png", "-r", str(fps),
         "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     try:
-        for f in range(frames):
-            sf = (f // step_hold) * step_hold
-            t = sf / fps
-            amp = levels[sf]
-            img = bg_base.copy()
-            d = ImageDraw.Draw(img)
-
-            cx = int(sw * 0.5 + math.sin(t * 1.9 + idx) * 20)
-            bob = int(math.sin(t * 3.8) * 11 + amp * 10)
-            cy = int(sh * 0.49) + bob
-            arm_lift = int(amp * 34 + math.sin(t * 3.2 + idx) * 12)
-
-            d.ellipse((cx - 175, int(sh * 0.73), cx + 175, int(sh * 0.77)), fill=(4, 6, 12))
-            if mode == "stopmotion_paper":
-                d.rounded_rectangle((cx - 148, cy + 96, cx + 182, cy + 388), radius=70, fill=(5, 8, 14))
-                d.ellipse((cx - 126, cy - 156, cx + 160, cy + 130), fill=(5, 8, 14))
-
-            d.rounded_rectangle((cx - 215, cy + 115 - arm_lift, cx - 135, cy + 285 - arm_lift // 2), radius=36, fill=_shade(body, 0.80), outline=outline, width=5)
-            d.rounded_rectangle((cx + 135, cy + 115 - arm_lift // 2, cx + 215, cy + 285), radius=36, fill=_shade(body, 0.80), outline=outline, width=5)
-
-            d.rounded_rectangle((cx - 165, cy + 82, cx + 165, cy + 372), radius=72, fill=_shade(body, 0.88), outline=outline, width=6)
-            d.ellipse((cx - 142, cy - 172, cx + 142, cy + 112), fill=body, outline=outline, width=6)
-
-            if mode == "3d_shaded":
-                d.arc((cx - 132, cy - 162, cx + 132, cy + 102), 30, 195, fill=_shade(body, 0.70), width=20)
-                d.arc((cx - 136, cy - 166, cx + 136, cy + 106), 215, 325, fill=accent, width=9)
-                d.ellipse((cx - 88, cy - 138, cx - 18, cy - 82), fill=_shade(body, 1.24))
-            elif mode == "anime_cel":
-                d.arc((cx - 135, cy - 165, cx + 135, cy + 105), 210, 325, fill=accent, width=11)
-
-            if char_key == "kucing_kampung":
-                d.polygon([(cx - 122, cy - 112), (cx - 78, cy - 232), (cx - 28, cy - 146)], fill=body, outline=outline)
-                d.polygon([(cx + 122, cy - 112), (cx + 78, cy - 232), (cx + 28, cy - 146)], fill=body, outline=outline)
-            elif char_key in ("kurir_kota", "koki_gerobak"):
-                d.pieslice((cx - 152, cy - 202, cx + 152, cy - 38), 180, 360, fill=accent, outline=outline, width=6)
-            elif char_key == "detektif_malam":
-                d.rectangle((cx - 182, cy - 128, cx + 182, cy - 100), fill=(30, 41, 59))
-                d.rectangle((cx - 108, cy - 220, cx + 108, cy - 122), fill=(30, 41, 59))
-
-            blink = (sf % 72) in (0, 1, 2)
-            eye_y = cy - 42
-            for ex in (cx - 52, cx + 52):
-                if blink:
-                    d.line((ex - 24, eye_y, ex + 24, eye_y), fill=(15, 23, 42), width=9)
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
+            page.set_content(html)
+            for f in range(frames):
+                sf = (f // step_hold) * step_hold
+                t, amp = sf / fps, levels[sf]
+                blink = (sf % 72) in (0, 1, 2)
+                bob = round(math.sin(t * 3.6) * 8 - amp * 10, 1)
+                tilt = round(math.sin(t * 2.1 + idx) * 2.2, 2)
+                drift = round((t / max(0.1, dur) - 0.5) * 4.0 * drift_mult, 2)
+                if rig_b64:
+                    src = rig_b64["blink"] if blink else (rig_b64["talk"] if amp > 0.16 else rig_b64["idle"])
+                    body_html = f'<img src="{src}" style="width:{int(w * 0.62)}px;filter:drop-shadow(0 24px 28px rgba(0,0,0,.55))"/>'
                 else:
-                    d.ellipse((ex - 24, eye_y - 27, ex + 24, eye_y + 27), fill=(255, 255, 255), outline=outline, width=4)
-                    px = ex + int(math.sin(t * 1.5) * 8)
-                    d.ellipse((px - 12, eye_y - 12, px + 12, eye_y + 12), fill=(15, 23, 42))
-                    d.ellipse((px - 6, eye_y - 9, px, eye_y - 3), fill=(255, 255, 255))
-                    if char_key == "pelajar_kepo":
-                        d.ellipse((ex - 36, eye_y - 36, ex + 36, eye_y + 36), outline=(15, 23, 42), width=7)
-
-            talk = 8 + int(amp * 36)
-            d.rounded_rectangle((cx - 38, cy + 30, cx + 38, cy + 30 + talk), radius=14, fill=(30, 20, 32))
-            frame = img.resize((w, h), Image.LANCZOS)
-            proc.stdin.write(frame.tobytes())
-    finally:
-        if proc.stdin:
-            proc.stdin.close()
-        if proc.wait() != 0:
-            raise RuntimeError("Render karakter gagal")
+                    body_html = _actor_svg(char_key, accent, amp, blink, t)
+                page.evaluate(
+                    """([html, tx, ty, sc, bob, tilt]) => {
+                      document.getElementById('cam').style.transform = `translate(${tx}%, ${ty}%) scale(${sc})`;
+                      const a = document.getElementById('actor');
+                      a.innerHTML = html;
+                      a.style.transform = `translate(-50%, calc(-50% + ${bob}px)) rotate(${tilt}deg)`;
+}""",
+[body_html, tx + drift, ty, scale, bob, tilt],
+)
+proc.stdin.write(page.screenshot(type="png"))
+browser.close()
+finally:
+if proc.stdin:
+proc.stdin.close()
+if proc.wait() != 0:
+raise RuntimeError("Render panggung Chromium gagal")
