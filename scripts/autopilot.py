@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import textwrap
+import urllib.error
 import urllib.request
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
@@ -19,6 +20,13 @@ api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
 W, H = (720, 1280) if ratio == "9:16" else (1280, 720)
 FPS = 24
+API_BASE = "https://googleapis.com"
+
+def read_err(err):
+    if isinstance(err, urllib.error.HTTPError):
+        body = err.read().decode("utf-8", errors="ignore")
+        return f"HTTP {err.code}: {body[:180]}"
+    return str(err)[:180]
 
 scenes = [
     {"vo": f"Pernah kepikiran soal {short_topic}?", "visual": f"{char_lock}, establishing shot about {short_topic}"},
@@ -27,11 +35,11 @@ scenes = [
     {"vo": "Coba perhatiin lagi pas lewat nanti.", "visual": f"{char_lock}, warm pull-back ending shot"},
 ]
 script_source = "local_procedural_fallback"
-last_text_err = None
+last_text_err = None if api_key else "GEMINI_API_KEY kosong"
 
 if api_key:
     try:
-        url = "https://googleapis.com"
+        url = f"{API_BASE}/gemini-2.5-flash:generateContent"
         prompt = (
             f"Buat JSON array berisi tepat 4 objek untuk video pendek tentang: {topic}. "
             f"Tiap objek wajib punya key 'vo' (bahasa Indonesia santai maksimal 10 kata) "
@@ -55,17 +63,16 @@ if api_key:
                 scenes = cand
                 script_source = "gemini_api_text"
     except Exception as err:
-        last_text_err = str(err)[:160]
+        last_text_err = read_err(err)
 
-last_img_err = None
-
+last_img_err = None if api_key else "GEMINI_API_KEY kosong"
 
 def try_imagen(prompt_text, out_path):
     global last_img_err
     if not (api_key and use_ai_images):
         return False
     try:
-        url = "https://googleapis.com"
+        url = f"{API_BASE}/imagen-4.0-generate-001:predict"
         body = json.dumps({
             "instances": [{"prompt": f"{prompt_text}. No text, no watermark."}],
             "parameters": {"sampleCount": 1, "aspectRatio": ratio},
@@ -81,15 +88,13 @@ def try_imagen(prompt_text, out_path):
         out_path.write_bytes(base64.b64decode(b64))
         return out_path.exists() and out_path.stat().st_size > 0
     except Exception as err:
-        last_img_err = str(err)[:160]
+        last_img_err = read_err(err)
         return False
-
 
 base = Path("output/autopilot")
 base.mkdir(parents=True, exist_ok=True)
 font_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 44 if ratio == "9:16" else 50)
 font_sm = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
-
 
 def make_fallback_card(idx, vo_text, out_path):
     img = Image.new("RGB", (W, H), (12, 18, 34))
@@ -102,14 +107,12 @@ def make_fallback_card(idx, vo_text, out_path):
         y += 62
     img.save(out_path)
 
-
 def fmt_srt(t):
     ms = int(round(t * 1000))
     h, ms = divmod(ms, 3600000)
     m, ms = divmod(ms, 60000)
     s, ms = divmod(ms, 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
-
 
 clips, voices, srt_lines, visual_sources = [], [], [], []
 cursor = 0.0
@@ -183,6 +186,7 @@ qc = {
     "sample_frame_count": len(scenes),
     "contact_sheet_status": "PASS" if (base / "contact-sheet.jpg").exists() else "FAIL",
     "audio_status": "PASS" if a_stream else "NO_AUDIO_TRACK",
+    "gemini_key_present": bool(api_key),
     "script_source": script_source,
     "visual_sources": visual_sources,
     "last_text_error": last_text_err,
