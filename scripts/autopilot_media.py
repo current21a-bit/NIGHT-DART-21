@@ -5,20 +5,20 @@ import json
 import random
 import re
 import subprocess
-import textwrap
 import time
 import urllib.error
 import urllib.request
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
-FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-PALETTES = [
-    ((11, 18, 36), (22, 42, 74), (34, 211, 238)),
-    ((15, 23, 42), (34, 48, 78), (251, 191, 36)),
-    ((17, 24, 39), (38, 44, 68), (52, 211, 153)),
-    ((22, 26, 48), (52, 58, 86), (244, 114, 182)),
-]
+MOOD_PROSODY = {
+    "hook": (6, 3),
+    "penasaran": (-3, 2),
+    "jelas": (0, 0),
+    "tegang": (-8, -4),
+    "lucu": (8, 5),
+    "hangat": (-5, -1),
+    "punch": (-4, -2),
+}
 
 def read_err(err):
     if isinstance(err, urllib.error.HTTPError):
@@ -58,26 +58,6 @@ def fit_canvas(img, w, h):
     left, top = (resized.width - w) // 2, (resized.height - h) // 2
     return resized.crop((left, top, left + w, top + h)).convert("RGB")
 
-def make_card(idx, total, header, sub, vo_text, w, h, ratio, out_path):
-    top_c, bot_c, accent = PALETTES[(idx - 1) % len(PALETTES)]
-    img = Image.new("RGB", (w, h), top_c)
-    d = ImageDraw.Draw(img)
-    for row in range(0, h, 4):
-        mix = row / h
-        col = tuple(int(top_c[k] * (1 - mix) + bot_c[k] * mix) for k in range(3))
-        d.line((0, row, w, row + 3), fill=col, width=4)
-    d.ellipse((w - 260, -90, w + 90, 260), fill=bot_c)
-    d.rectangle((48, 56, 140, 64), fill=accent)
-    d.text((48, 82), f"{header} · {idx:02d}/{total:02d}", fill=accent, font=ImageFont.truetype(FONT_BOLD, 22))
-    d.text((48, 114), sub, fill=(148, 163, 184), font=ImageFont.truetype(FONT_REG, 19))
-    y = int(h * 0.34)
-    f_lg = ImageFont.truetype(FONT_BOLD, 44 if ratio == "9:16" else 50)
-    for line in textwrap.wrap(vo_text, width=17 if ratio == "9:16" else 26)[:5]:
-        d.text((52, y), line, fill=(241, 245, 249), font=f_lg)
-        y += 64
-    d.rectangle((48, h - 150, w - 48, h - 146), fill=accent)
-    img.save(out_path)
-
 def generate_ai_image(url, prompt, ratio, api_key, w, h, out_path):
     body = {
         "contents": [{"parts": [{"text": f"{prompt} Aspect ratio {ratio}."}]}],
@@ -98,17 +78,28 @@ def generate_ai_image(url, prompt, ratio, api_key, w, h, out_path):
     with Image.open(io.BytesIO(base64.b64decode(b64))) as raw_img:
         fit_canvas(raw_img, w, h).save(out_path)
 
+def _parse_delta(val):
+    m = re.search(r"([+-]?\d+)", str(val))
+    return int(m.group(1)) if m else 0
+
+def _tune_prosody(spec, mood):
+    dr, dp = MOOD_PROSODY.get(str(mood or "jelas").strip().lower(), (0, 0))
+    rate = max(-25, min(25, _parse_delta(spec[1]) + dr))
+    pitch = max(-12, min(12, _parse_delta(spec[2]) + dp))
+    return spec[0], f"{rate:+d}%", f"{pitch:+d}Hz"
+
 async def _edge_save(text, spec, out_mp3):
     import edge_tts
     await edge_tts.Communicate(text, spec[0], rate=spec[1], pitch=spec[2]).save(str(out_mp3))
 
-def synthesize_voice(text, voice_key, spec, base, idx):
+def synthesize_voice(text, voice_key, spec, base, idx, mood="jelas"):
     mp3_path = base / f"v-{idx:02d}.mp3"
     wav_raw = base / f"v-{idx:02d}-raw.wav"
+    tuned = _tune_prosody(spec, mood)
     try:
-        asyncio.run(_edge_save(text, spec, mp3_path))
+        asyncio.run(_edge_save(text, tuned, mp3_path))
         if mp3_path.exists() and mp3_path.stat().st_size > 512:
-            return mp3_path, f"edge-tts:{voice_key}"
+            return mp3_path, f"edge-tts:{voice_key}:{mood}"
     except Exception:
         pass
     subprocess.run(["espeak-ng", "-v", "id", "-s", "158", "-p", "38", "-w", str(wav_raw), text], check=True)
@@ -120,12 +111,6 @@ def probe_json(path, show_streams=False):
         cmd.append("-show_streams")
     cmd.extend(["-of", "json", str(path)])
     return json.loads(subprocess.check_output(cmd, text=True))
-
-def fmt_srt(t):
-    h, ms = divmod(int(round(t * 1000)), 3600000)
-    m, ms = divmod(ms, 60000)
-    s, ms = divmod(ms, 1000)
-    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 def escape_sub_path(path):
     return path.as_posix().replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
