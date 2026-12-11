@@ -16,6 +16,8 @@ pick = lambda k, m, d: os.environ.get(k, d).strip().lower() if os.environ.get(k,
 preset_key = pick("PRESET", PRESETS, "fakta_unik")
 style_key = pick("VISUAL_STYLE", VISUAL_STYLES, "diorama_3d")
 motion_key = pick("MOTION_STYLE", MOTIONS, "halus")
+video_format = pick("VIDEO_FORMAT", {"animatic", "episodik", "semua"}, "semua")
+episode_tag = clean(os.environ.get("EPISODE_TAG", ""), 24) or "EP01"
 topic = clean(os.environ.get("TOPIC", ""), 120) or "Kenapa lampu minimarket tetap terang tengah malam"
 short_topic = topic[:56].rstrip(" .,!?")
 char_key = resolve_character(os.environ.get("CHARACTER_TYPE", "auto").strip().lower(), preset_key, topic)
@@ -35,30 +37,37 @@ API_BASE = f"https://{API_HOST}/v1beta/models"
 TEXT_MODEL = clean(os.environ.get("TEXT_MODEL", ""), 80) or "gemini-3.5-flash-lite"
 IMAGE_MODEL = clean(os.environ.get("IMAGE_MODEL", ""), 80) or "gemini-2.5-flash-image"
 BANNED_OPENERS = ("pernah kepikiran", "tahukah kamu", "di balik itu")
+SHOT_CYCLE = ("wide establishing", "medium", "close-up", "over-the-shoulder", "extreme close-up", "medium two-beat", "close-up", "wide pull-back")
 
 scenes = [
-    {"vo": f"{short_topic} bukan kebetulan, ada hitungannya.", "visual": f"establishing shot about {short_topic}", "mood": "hook"},
-    {"vo": "Banyak orang kira ini cuma soal gaya.", "visual": "medium shot showing hidden detail", "mood": "penasaran"},
-    {"vo": "Padahal keputusan kecil ini menekan risiko harian.", "visual": "close-up highlighting contrast and lighting", "mood": "jelas"},
-    {"vo": "Begitu polanya kebaca, alasannya terasa masuk akal.", "visual": "over-the-shoulder view revealing cause and effect", "mood": "jelas"},
-    {"vo": "Contohnya terlihat jelas saat jam sepi datang.", "visual": "side angle showing quiet routine", "mood": "hangat"},
-    {"vo": "Dari jauh pun sinyalnya langsung kebaca.", "visual": "wide frame with strong warm-cool color contrast", "mood": "tegang"},
-    {"vo": "Yang mahal bukan alatnya, tapi salah tebak.", "visual": "tight detail shot of everyday props", "mood": "lucu"},
-    {"vo": "Jadi yang terlihat boros sering justru penghemat.", "visual": "warm pull-back ending shot", "mood": "punch"},
+    {"vo": f"{short_topic} bukan kebetulan, ada hitungannya.", "visual": f"establishing shot about {short_topic}", "shot": SHOT_CYCLE[0], "mood": "hook"},
+    {"vo": "Banyak orang kira ini cuma soal gaya.", "visual": "medium shot showing hidden detail", "shot": SHOT_CYCLE[1], "mood": "penasaran"},
+    {"vo": "Padahal keputusan kecil ini menekan risiko harian.", "visual": "close-up highlighting contrast and lighting", "shot": SHOT_CYCLE[2], "mood": "jelas"},
+    {"vo": "Begitu polanya kebaca, alasannya terasa masuk akal.", "visual": "over-the-shoulder view revealing cause and effect", "shot": SHOT_CYCLE[3], "mood": "jelas"},
+    {"vo": "Contohnya terlihat jelas saat jam sepi datang.", "visual": "side angle showing quiet routine", "shot": SHOT_CYCLE[4], "mood": "hangat"},
+    {"vo": "Dari jauh pun sinyalnya langsung kebaca.", "visual": "wide frame with strong warm-cool color contrast", "shot": SHOT_CYCLE[5], "mood": "tegang"},
+    {"vo": "Yang mahal bukan alatnya, tapi salah tebak.", "visual": "tight detail shot of everyday props", "shot": SHOT_CYCLE[6], "mood": "lucu"},
+    {"vo": "Jadi yang terlihat boros sering justru penghemat.", "visual": "warm pull-back ending shot", "shot": SHOT_CYCLE[7], "mood": "punch"},
 ][:scene_count]
 script_source, last_text_err = "local_procedural_fallback", (None if api_key else "GEMINI_API_KEY kosong")
 
 if api_key:
     try:
+        shot_plan = ", ".join(f"adegan {n}={SHOT_CYCLE[(n - 1) % len(SHOT_CYCLE)]}" for n in range(1, scene_count + 1))
+        format_rules = []
+        if video_format in ("animatic", "semua"):
+            format_rules.append(f"Wajib ikuti jarak kamera ini: {shot_plan}.")
+        if video_format in ("episodik", "semua"):
+            format_rules.append(f"Ini seri episodik {episode_tag}; jaga dunia & karakter konsisten, dan adegan terakhir sisakan pancingan halus ke episode berikutnya.")
         prompt = (
             f"Buat JSON array tepat {scene_count} objek untuk video vertikal '{preset_key}' tentang: {topic}. "
             f"Alur: {PRESETS[preset_key]['rule']} Latar: {setting_lock}. Karakter: {char_key}. "
+            f"{' '.join(format_rules)} "
             f"Adegan 1 wajib klaim atau kontras tajam; dilarang buka dengan 'pernah kepikiran' atau 'tahukah kamu'. "
             f"Adegan 2 patahkan anggapan umum. Adegan tengah jelaskan mekanisme dan 1 contoh konkret. "
-            f"Adegan terakhir wajib sudut pandang balik yang bikin mikir, bukan rangkuman. "
             f"Key wajib: 'vo' (bahasa Indonesia lisan, pakai koma/titik/'...' untuk jeda napas, tanpa emoji), "
-            f"'visual' (bahasa Inggris, 1 adegan konkret, tanpa teks), dan "
-            f"'mood' (pilih satu: hook, penasaran, jelas, tegang, lucu, hangat, punch). Balas JSON murni."
+            f"'visual' (bahasa Inggris, 1 adegan konkret, tanpa teks), "
+            f"'shot' (jarak kamera), dan 'mood' (hook, penasaran, jelas, tegang, lucu, hangat, punch). Balas JSON murni."
         )
         payload = post_json(
             f"{API_BASE}/{TEXT_MODEL}:generateContent",
@@ -76,9 +85,10 @@ if api_key:
                 {
                     "vo": clean(x.get("vo", ""), 240),
                     "visual": clean(x.get("visual", ""), 280),
+                    "shot": clean(x.get("shot", SHOT_CYCLE[idx % len(SHOT_CYCLE)]), 40),
                     "mood": clean(x.get("mood", "jelas"), 20).lower(),
                 }
-                for x in parsed
+                for idx, x in enumerate(parsed)
             ]
             if all(c["vo"] and c["visual"] for c in cand) and not cand[0]["vo"].lower().startswith(BANNED_OPENERS):
                 scenes, script_source, last_text_err = cand, TEXT_MODEL, None
@@ -114,7 +124,7 @@ for i, sc in enumerate(scenes, 1):
         use_still = True
     elif use_ai_images and api_key and not ai_quota_dead:
         try:
-            img_prompt = f"{style_bible}. {sc['visual']}. No text, no letters, no watermark."
+            img_prompt = f"{style_bible}. {sc['visual']}, {sc.get('shot', 'medium')} shot. No text, no letters, no watermark."
             generate_ai_image(f"{API_BASE}/{IMAGE_MODEL}:generateContent", img_prompt, ratio, api_key, W, H, still)
             image_sources.append(IMAGE_MODEL)
             use_still = True
@@ -133,11 +143,12 @@ for i, sc in enumerate(scenes, 1):
         render_actor_clip(preset_key, style_key, char_key, i, clip_dur, W, H, FPS, pad_w, clip)
         image_sources.append(f"actor:{style_key}:{char_key}")
 
-    prompt_lines.append(f"SCENE {i:02d}\nMOOD: {sc.get('mood') or default_mood}\nVO: {sc['vo']}\nPROMPT: {sc['visual']}\nSOURCE: {image_sources[-1]}\n")
+    prompt_lines.append(f"SCENE {i:02d}\nSHOT: {sc.get('shot', 'medium')}\nMOOD: {sc.get('mood') or default_mood}\nVO: {sc['vo']}\nPROMPT: {sc['visual']}\nSOURCE: {image_sources[-1]}\n")
     clips.append(clip)
 
 mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, {
     "recipe": {"preset": preset_key, "setting": setting_lock, "visual_style": style_key, "character": char_key, "motion": motion_key, "voice": voice_key},
+    "video_format": video_format, "episode_tag": episode_tag,
     "topic": topic, "scenes": scenes, "gemini_key_present": bool(api_key), "use_ai_images": use_ai_images,
     "script_source": script_source, "tts_engines": tts_engines, "last_text_err": last_text_err, "last_image_err": last_image_err,
 })
