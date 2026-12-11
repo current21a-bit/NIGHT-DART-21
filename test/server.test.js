@@ -146,6 +146,10 @@ test("API is available and refuses invalid or undersized production ideas", {
     assert.ok(zipEntry(archive, "contact-sheet.jpg").length > 0);
     assert.ok(zipEntry(archive, "storyboard.json").length > 0);
     assert.ok(zipEntry(archive, "subtitles.vtt").toString().startsWith("WEBVTT"));
+    fs.unlinkSync(path.join(temp, "out", job.contactSheet));
+    const missingContactSheet = await fetch(`http://127.0.0.1:${port}/api/jobs/${job.id}/contact-sheet`);
+    assert.equal(missingContactSheet.status, 404);
+    assert.equal((await missingContactSheet.json()).error, "Bukti QC belum tersedia.");
   } finally {
     server.kill("SIGTERM");
     await once(server, "exit");
