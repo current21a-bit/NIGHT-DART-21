@@ -1,5 +1,6 @@
 import json
 import subprocess
+from autopilot_assets import mix_bgm
 from autopilot_media import escape_sub_path, probe_json
 
 def _run(cmd):
@@ -101,11 +102,12 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
     _run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_path), "-c", "copy", str(voice_path)])
 
     total_dur = max(0.5, float(probe_json(video_path)["format"]["duration"]))
+    mix_audio, bgm_used = mix_bgm(voice_path, base / "voice-mix.wav", total_dur)
     sub_style = "FontName=DejaVu Sans,FontSize=17,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Shadow=0,Alignment=2,MarginV=95"
     final_path = base / "final.mp4"
     _run([
         "ffmpeg", "-y", "-v", "error",
-        "-i", str(video_path), "-i", str(voice_path),
+        "-i", str(video_path), "-i", str(mix_audio),
         "-af", f"afade=t=out:st={max(0.0, total_dur - 0.5):.2f}:d=0.5",
         "-map", "0:v", "-map", "1:a",
         "-vf", f"subtitles='{escape_sub_path(srt_path)}':force_style='{sub_style}'",
@@ -135,6 +137,7 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
         "duration_seconds": probe.get("format", {}).get("duration"),
         "scene_count": count,
         "subtitle_burned": True,
+        "bgm": bgm_used,
         "contact_sheet_status": "PASS" if sheet_path.exists() else "FAIL",
         "audio_status": "PASS" if a_stream else "NO_AUDIO_TRACK",
         "gemini_key_present": ctx["gemini_key_present"],
