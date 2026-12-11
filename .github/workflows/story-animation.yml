@@ -4,22 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       title:
-        description: "Judul video"
+        description: "Judul video (maksimal 80 karakter)"
         required: true
         type: string
         default: "The Last Light"
       story:
-        description: "Tulis cerita. Pisahkan setiap scene dengan baris kosong. Maksimal 6 scene."
+        description: "Tulis 2-6 scene, pisahkan setiap scene dengan || (dua garis tegak)"
         required: true
         type: string
-        default: |-
-          A quiet city waits beneath a sky full of stars.
-
-          A small light appears in a forgotten window.
-
-          One by one, the dark streets begin to glow.
-
-          By sunrise, the whole city remembers hope.
+        default: "A quiet city waits beneath a sky full of stars. || A small light appears in a forgotten window. || One by one, the dark streets begin to glow. || By sunrise, the whole city remembers hope."
       seconds_per_scene:
         description: "Durasi setiap scene (detik)"
         required: true
@@ -40,7 +33,7 @@ concurrency:
 
 jobs:
   story-animation:
-    name: Build storyboard, animate scenes, and run QC
+    name: Build multi-scene storyboard, render, and QC
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -52,10 +45,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
-          python3 --version
-          ffmpeg -version | head -n 1
 
-      - name: Prepare story and storyboard
+      - name: Parse story into separate scenes
         id: prepare
         env:
           STORY_TITLE: ${{ inputs.title }}
@@ -69,21 +60,20 @@ jobs:
           title = re.sub(r"\s+", " ", os.environ.get("STORY_TITLE", "")).strip()
           title = re.sub(r"[^A-Za-z0-9 .,!?()&'_-]", "", title)[:80] or "NIGHT DART 21 Story"
           raw = os.environ.get("STORY_TEXT", "")
-          scenes = [re.sub(r"\s+", " ", x).strip() for x in re.split(r"\n\s*\n", raw) if x.strip()]
-          if not scenes:
-              scenes = [x.strip() for x in raw.splitlines() if x.strip()]
-          if not scenes:
-              raise SystemExit("Story is empty. Enter at least one scene.")
-          if len(scenes) > 6:
-              raise SystemExit(f"Maximum 6 scenes; received {len(scenes)}.")
-          cleaned = []
-          for s in scenes:
-              s = re.sub(r"[^A-Za-z0-9 .,!?()&'_-]", "", s)
-              s = re.sub(r"\s+", " ", s).strip()[:240]
-              if s:
-                  cleaned.append(s)
-          if not cleaned:
-              raise SystemExit("No usable scene text after safe character filtering.")
+          # GitHub workflow_dispatch string inputs are treated as one field.
+          # Use the explicit || delimiter so scene boundaries are never ambiguous.
+          parts = [part.strip() for part in raw.split("||") if part.strip()]
+          if not 2 <= len(parts) <= 6:
+              raise SystemExit(
+                  f"Enter 2-6 scenes separated by ||. Detected {len(parts)} scene(s)."
+              )
+          scenes = []
+          for part in parts:
+              clean = re.sub(r"[^A-Za-z0-9 .,!?()&'_-]", "", part)
+              clean = re.sub(r"\s+", " ", clean).strip()[:240]
+              if not clean:
+                  raise SystemExit("A scene became empty after safe text filtering.")
+              scenes.append(clean)
           seconds = int(os.environ.get("SCENE_SECONDS", "5"))
           if seconds not in (4, 5, 6, 8):
               raise SystemExit("Invalid scene duration.")
@@ -91,40 +81,40 @@ jobs:
               "title": title,
               "production_method": "local rule-based motion graphics; not generative AI",
               "scene_seconds": seconds,
-              "scene_count": len(cleaned),
-              "scenes": [{"number": i+1, "text": s, "duration_seconds": seconds} for i, s in enumerate(cleaned)]
+              "scene_count": len(scenes),
+              "scenes": [
+                  {"number": i + 1, "text": scene, "duration_seconds": seconds}
+                  for i, scene in enumerate(scenes)
+              ]
           }
           base = "output/story-animation"
-          with open(base + "/title.txt", "w", encoding="utf-8") as f: f.write(title)
-          with open(base + "/storyboard.json", "w", encoding="utf-8") as f: json.dump(data, f, indent=2)
-          for i, scene in enumerate(cleaned, 1):
-              with open(f"{base}/scenes/scene-{i:02d}.txt", "w", encoding="utf-8") as f: f.write(scene)
+          with open(base + "/title.txt", "w", encoding="utf-8") as f:
+              f.write(title)
+          with open(base + "/storyboard.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+          for i, scene in enumerate(scenes, 1):
+              with open(f"{base}/scenes/scene-{i:02d}.txt", "w", encoding="utf-8") as f:
+                  f.write(scene)
           with open(base + "/narration-script.txt", "w", encoding="utf-8") as f:
-              f.write(title + "\n\n" + "\n\n".join(cleaned) + "\n")
-          print(f"Prepared {len(cleaned)} scenes, {seconds}s each.")
+              f.write(title + "\n\n" + "\n\n".join(scenes) + "\n")
+          print(f"Prepared {len(scenes)} separate scenes.")
           PY
 
-      - name: Render title card and animated scenes
+      - name: Render each scene as animated motion graphics
         run: |
           set -euo pipefail
-          BASE="output/story-animation"
-          FONT="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-          test -f "$FONT"
-
-          # Each scene is rendered separately so one failed scene can be identified.
           python3 - <<'PY'
-          import json, os, subprocess, pathlib, textwrap
+          import json, os, pathlib, subprocess
           base = pathlib.Path("output/story-animation")
           data = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
           font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+          if not os.path.isfile(font):
+              raise SystemExit("Required font is missing.")
           colors = ["0x10152d", "0x17243a", "0x1b263b", "0x202b45", "0x172c3b", "0x25213b"]
           for i, scene in enumerate(data["scenes"]):
               n = i + 1
-              text_path = base / "scenes" / f"scene-{n:02d}.txt"
-              text_path.write_text("\n".join(textwrap.wrap(scene["text"], width=38)), encoding="utf-8")
-              textfile = str(text_path)
+              textfile = str(base / "scenes" / f"scene-{n:02d}.txt")
               outfile = str(base / "scenes" / f"scene-{n:02d}.mp4")
-              color = colors[i % len(colors)]
               vf = (
                   f"drawbox=x='(iw-900)/2+70*sin(t*1.1)':y=170:w=900:h=4:"
                   f"color=0x22d3ee@0.9:t=fill,"
@@ -137,27 +127,29 @@ jobs:
               )
               cmd = [
                   "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                  "-f", "lavfi", "-i", f"color=c={color}:s=1280x720:r=30:d={data['scene_seconds']}",
+                  "-f", "lavfi", "-i",
+                  f"color=c={colors[i % len(colors)]}:s=1280x720:r=30:d={data['scene_seconds']}",
                   "-vf", vf, "-t", str(data["scene_seconds"]),
                   "-an", "-c:v", "libx264", "-preset", "veryfast",
                   "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                   outfile
               ]
               subprocess.run(cmd, check=True)
-              if not os.path.getsize(outfile):
-                  raise SystemExit(f"Scene {n} output is empty.")
-          # Create a concat manifest from validated scene outputs.
-          with (base / "concat.txt").open("w", encoding="utf-8") as f:
+              if not os.path.isfile(outfile) or os.path.getsize(outfile) < 10000:
+                  raise SystemExit(f"Scene {n} output missing or too small.")
+          concat = base / "concat.txt"
+          with concat.open("w", encoding="utf-8") as f:
               for i in range(len(data["scenes"])):
                   f.write(f"file 'scenes/scene-{i+1:02d}.mp4'\n")
+          subprocess.run([
+              "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+              "-f", "concat", "-safe", "0", "-i", str(concat),
+              "-c", "copy", "-movflags", "+faststart",
+              str(base / "night-dart-story-animation.mp4")
+          ], check=True)
           PY
 
-          ffmpeg -hide_banner -loglevel error -y \
-            -f concat -safe 0 -i "$BASE/concat.txt" \
-            -c copy -movflags +faststart \
-            "$BASE/night-dart-story-animation.mp4"
-
-      - name: Generate SRT subtitles and technical QC
+      - name: Generate synchronized subtitles
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -169,58 +161,63 @@ jobs:
               m, rem = divmod(rem, 60000)
               s, milli = divmod(rem, 1000)
               return f"{h:02d}:{m:02d}:{s:02d},{milli:03d}"
-          rows = []
-          cursor = 0
+          lines, cursor = [], 0
           for i, scene in enumerate(data["scenes"], 1):
               start = cursor
               cursor += scene["duration_seconds"] * 1000
-              rows += [str(i), f"{stamp(start)} --> {stamp(cursor)}", scene["text"], ""]
-          (base / "subtitles.srt").write_text("\n".join(rows), encoding="utf-8")
+              lines.extend([str(i), f"{stamp(start)} --> {stamp(cursor)}", scene["text"], ""])
+          (base / "subtitles.srt").write_text("\n".join(lines), encoding="utf-8")
           PY
 
+      - name: Technical QC - fail closed
+        run: |
+          set -euo pipefail
+          BASE="output/story-animation"
           ffprobe -v error \
             -show_entries format=duration,size:stream=codec_name,codec_type,width,height,r_frame_rate,pix_fmt \
-            -of json output/story-animation/night-dart-story-animation.mp4 \
-            > output/story-animation/video-report.json
+            -of json "$BASE/night-dart-story-animation.mp4" > "$BASE/video-report.json"
 
           python3 - <<'PY'
           import json, pathlib, sys
           base = pathlib.Path("output/story-animation")
-          data = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
+          story = json.loads((base / "storyboard.json").read_text(encoding="utf-8"))
           report = json.loads((base / "video-report.json").read_text(encoding="utf-8"))
           streams = report.get("streams", [])
-          video = next((x for x in streams if x.get("codec_type") == "video"), None)
-          expected = data["scene_count"] * data["scene_seconds"]
-          duration = float(report.get("format", {}).get("duration", 0))
+          video = next((s for s in streams if s.get("codec_type") == "video"), None)
+          expected = story["scene_count"] * story["scene_seconds"]
+          actual = float(report.get("format", {}).get("duration", 0))
           size = int(report.get("format", {}).get("size", 0))
           errors = []
+          if story["scene_count"] < 2: errors.append("Multi-scene requirement failed")
+          if len(story["scenes"]) != story["scene_count"]: errors.append("Storyboard scene count mismatch")
           if not video: errors.append("Video stream missing")
           else:
               if video.get("codec_name") != "h264": errors.append("Codec is not H.264")
               if (video.get("width"), video.get("height")) != (1280, 720): errors.append("Resolution mismatch")
               if video.get("pix_fmt") != "yuv420p": errors.append("Pixel format mismatch")
-          if abs(duration - expected) > 1.0: errors.append(f"Duration mismatch: expected about {expected}s, got {duration:.2f}s")
-          if size < 15000: errors.append("Video file is too small")
-          if not (base / "subtitles.srt").is_file(): errors.append("Subtitle missing")
+          if abs(actual - expected) > 1.0: errors.append(f"Duration mismatch: expected {expected}s, got {actual:.2f}s")
+          if size < 15000: errors.append("Final MP4 is too small")
+          if not (base / "subtitles.srt").is_file() or (base / "subtitles.srt").stat().st_size < 20:
+              errors.append("Subtitle missing or empty")
           if not (base / "storyboard.json").is_file(): errors.append("Storyboard missing")
           result = {
               "status": "PASS" if not errors else "FAILED",
-              "production_method": data["production_method"],
-              "scene_count": data["scene_count"],
+              "production_method": story["production_method"],
+              "scene_count": story["scene_count"],
               "expected_duration_seconds": expected,
-              "actual_duration_seconds": round(duration, 2),
+              "actual_duration_seconds": round(actual, 2),
               "file_size_bytes": size,
-              "checks": ["H.264", "1280x720", "yuv420p", "duration", "SRT", "storyboard"],
+              "checks": ["minimum 2 scenes", "scene count", "H.264", "1280x720", "yuv420p", "duration", "SRT", "storyboard"],
               "errors": errors
           }
           (base / "quality-report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
           print(json.dumps(result, indent=2))
-          if errors: sys.exit(1)
+          if errors:
+              sys.exit(1)
           PY
+          ffmpeg -v error -i "$BASE/night-dart-story-animation.mp4" -f null -
 
-          ffmpeg -v error -i output/story-animation/night-dart-story-animation.mp4 -f null -
-
-      - name: Package final story animation
+      - name: Package story animation
         run: |
           set -euo pipefail
           cd output
