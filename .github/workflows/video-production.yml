@@ -1,0 +1,159 @@
+name: NIGHT DART 21 - Video Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Judul video (maksimal 60 karakter)"
+        required: true
+        type: string
+        default: "NIGHT DART 21"
+      duration:
+        description: "Durasi video dalam detik (5-30)"
+        required: true
+        type: choice
+        options:
+          - "5"
+          - "10"
+          - "15"
+          - "20"
+          - "30"
+        default: "10"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: night-dart-video-production-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  produce:
+    name: Render and verify motion-graphics video
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install free local rendering tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core zip
+
+      - name: Run existing project tests
+        run: |
+          if [ -f package.json ]; then
+            npm test
+          else
+            echo "No package.json found; skipping Node.js tests."
+          fi
+
+      - name: Prepare safe production brief
+        id: brief
+        env:
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_DURATION: ${{ inputs.duration }}
+        run: |
+          set -euo pipefail
+          DURATION="$INPUT_DURATION"
+          case "$DURATION" in
+            5|10|15|20|30) ;;
+            *) echo "Invalid duration"; exit 1 ;;
+          esac
+
+          mkdir -p output/production
+          python3 - <<'PY'
+          import os, re
+          title = os.environ.get("INPUT_TITLE", "NIGHT DART 21")
+          title = re.sub(r"[\r\n\t]+", " ", title)
+          title = re.sub(r"[^A-Za-z0-9 .,!?()&'_-]", "", title)
+          title = re.sub(r"\s+", " ", title).strip()[:60]
+          if not title:
+              title = "NIGHT DART 21"
+          with open("output/production/title.txt", "w", encoding="utf-8") as f:
+              f.write(title)
+          PY
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
+          echo "title_file=output/production/title.txt" >> "$GITHUB_OUTPUT"
+
+      - name: Render animated MP4 locally with FFmpeg
+        env:
+          DURATION: ${{ steps.brief.outputs.duration }}
+        run: |
+          set -euo pipefail
+          FONT="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+          test -f "$FONT"
+          ffmpeg -hide_banner -y \
+            -f lavfi -i "color=c=0x10152d:s=1280x720:r=30:d=${DURATION}" \
+            -vf "drawbox=x='(iw-720)/2+55*sin(t*1.4)':y=235:w=720:h=5:color=0x22d3ee:t=fill,drawtext=fontfile=${FONT}:textfile=output/production/title.txt:fontcolor=white:fontsize=64:x=(w-text_w)/2:y='(h-text_h)/2+18*sin(t*2)':shadowcolor=black@0.65:shadowx=3:shadowy=3,drawtext=fontfile=${FONT}:text='NIGHT DART 21  |  LOCAL MOTION RENDER':fontcolor=0x9be7f5:fontsize=22:x=(w-text_w)/2:y=570" \
+            -t "$DURATION" -an -c:v libx264 -preset veryfast -crf 20 \
+            -pix_fmt yuv420p -movflags +faststart \
+            output/production/night-dart-motion.mp4
+
+      - name: Generate subtitle and technical report
+        env:
+          DURATION: ${{ steps.brief.outputs.duration }}
+        run: |
+          set -euo pipefail
+          TITLE="$(cat output/production/title.txt)"
+          cat > output/production/subtitles.srt <<EOF
+          1
+          00:00:00,000 --> 00:00:04,000
+          ${TITLE}
+
+          2
+          00:00:04,000 --> 00:00:08,000
+          NIGHT DART 21
+          EOF
+          ffprobe -v error -show_entries format=duration,size:stream=codec_name,codec_type,width,height,r_frame_rate,pix_fmt \
+            -of json output/production/night-dart-motion.mp4 > output/production/video-report.json
+
+          python3 - <<'PY'
+          import json, os, sys
+          path = "output/production/video-report.json"
+          with open(path, encoding="utf-8") as f:
+              report = json.load(f)
+          streams = report.get("streams", [])
+          video = next((s for s in streams if s.get("codec_type") == "video"), None)
+          duration = float(report.get("format", {}).get("duration", 0))
+          size = int(report.get("format", {}).get("size", 0))
+          problems = []
+          if not video: problems.append("Video stream missing")
+          else:
+              if video.get("codec_name") != "h264": problems.append("Unexpected video codec")
+              if video.get("width") != 1280 or video.get("height") != 720: problems.append("Unexpected resolution")
+              if video.get("pix_fmt") != "yuv420p": problems.append("Unexpected pixel format")
+          if duration < 4.8: problems.append("Video duration too short")
+          if size < 10000: problems.append("Output file is unexpectedly small")
+          if problems:
+              print("QC FAILED:", "; ".join(problems))
+              sys.exit(1)
+          print(f"QC PASS: H.264, 1280x720, {duration:.2f}s, {size} bytes")
+          PY
+
+          ffmpeg -v error -i output/production/night-dart-motion.mp4 -f null -
+
+      - name: Package production files
+        run: |
+          set -euo pipefail
+          cd output
+          zip -r NIGHT-DART-21-VIDEO-PRODUCTION.zip production
+          unzip -t NIGHT-DART-21-VIDEO-PRODUCTION.zip
+
+      - name: Upload production package
+        uses: actions/upload-artifact@v6
+        with:
+          name: NIGHT-DART-21-VIDEO-PRODUCTION
+          path: |
+            output/NIGHT-DART-21-VIDEO-PRODUCTION.zip
+            output/production/night-dart-motion.mp4
+            output/production/subtitles.srt
+            output/production/video-report.json
+          retention-days: 3
