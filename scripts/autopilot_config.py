@@ -82,14 +82,13 @@ MOTIONS = {
     "geser_sinematik": ("1.10", "1.10"),
 }
 
-
 def resolve_character(choice, preset_name, topic_text):
     if choice in CHARACTERS:
         return choice
     t = topic_text.lower()
     if preset_name == "objek_berbicara":
         return "maskot_benda"
-    if preset_name == "kuliner_nusantara" or any(k in t for k in ("sate", "soto", "bakso", "mie", "nasgor", "bumbu", "kopi")):
+    if preset_name == "kuliner_nusantara" or any(k in t for k in ("sate", "soto", "bakso", "mie", "nasgor", "bumbu", "kopi", "angkringan")):
         return "koki_gerobak"
     if preset_name in ("misteri_kota", "sejarah_kilat"):
         return "detektif_malam"
