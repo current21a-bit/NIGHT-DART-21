@@ -103,10 +103,17 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
             "-map", cur, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video_path),
         ])
 
-    srt_path = base / "subtitles.srt"
+        srt_path = base / "subtitles.srt"
     concat_path = base / "concat-a.txt"
     voice_path = base / "voice.wav"
-    concat_path.write_text("".join(f"file '{v.name}'\n" for v in voices), encoding="utf-8")
+    concat_entries = []
+    for v in voices:
+        try:
+            rel = v.relative_to(base).as_posix()
+        except ValueError:
+            rel = v.resolve().as_posix()
+        concat_entries.append(f"file '{rel}'\n")
+    concat_path.write_text("".join(concat_entries), encoding="utf-8")
     srt_path.write_text(_chunk_srt(ctx["scenes"], clip_durs, xfade), encoding="utf-8")
     (base / "prompts.txt").write_text("\n".join(prompt_lines), encoding="utf-8")
     if ctx.get("video_format", "semua") in ("episodik", "semua"):
