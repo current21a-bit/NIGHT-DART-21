@@ -30,6 +30,11 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Install FFmpeg and ZIP
         run: |
           sudo apt-get update
@@ -43,6 +48,9 @@ jobs:
 
       - name: Test Existing Application
         run: npm test
+
+      - name: Test Gemini integration guards
+        run: python3 -m unittest discover -s test -p 'test_*.py' -v
 
       - name: Create Production Output
         run: |

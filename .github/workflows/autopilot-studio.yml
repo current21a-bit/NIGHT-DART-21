@@ -1,0 +1,188 @@
+name: Autopilot Studio
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Topik utama video"
+        required: false
+        default: "Kenapa lampu minimarket tetap terang tengah malam"
+      preset:
+        description: "Preset naskah"
+        required: false
+        default: "fakta_unik"
+      style:
+        description: "Gaya visual"
+        required: false
+        default: "animasi_3d"
+      character:
+        description: "Karakter utama"
+        required: false
+        default: "penjaga_toko"
+      voice:
+        description: "Suara TTS"
+        required: false
+        default: "ardi_kalem"
+      aspect_ratio:
+        description: "Rasio aspek (9:16, 16:9, 1:1)"
+        required: false
+        default: "9:16"
+      scene_count:
+        description: "Jumlah adegan"
+        required: false
+        default: "6"
+      shots_per_scene:
+        description: "Jumlah shot per adegan"
+        required: false
+        default: "4"
+      fps:
+        description: "Frame rate"
+        required: false
+        default: "24"
+      episode_tag:
+        description: "Tag episode"
+        required: false
+        default: "EP01"
+      video_format:
+        description: "Format video"
+        required: false
+        default: "semua"
+      motion_style:
+        description: "Gaya gerak kamera"
+        required: false
+        default: "halus"
+      use_ai_images:
+        description: "Gunakan gambar AI (true/false)"
+        required: false
+        default: "true"
+      text_model:
+        description: "Model Gemini untuk naskah"
+        required: false
+        default: "gemini-3.5-flash-lite"
+      image_model:
+        description: "Model Gemini untuk gambar"
+        required: false
+        default: "gemini-3.1-flash-lite-image"
+
+permissions:
+  contents: read
+
+jobs:
+  render-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system dependencies (FFmpeg, espeak-ng, fonts)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            espeak-ng \
+            fonts-dejavu-core
+
+      - name: Test Gemini integration guards
+        run: python3 -m unittest discover -s test -p 'test_*.py' -v
+
+      - name: Install Python dependencies & Playwright Chromium
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          fi
+          pip install --upgrade edge-tts playwright
+          python3 -m playwright install --with-deps chromium
+
+      - name: Prepare output directory
+        run: |
+          set -euo pipefail
+          mkdir -p output/autopilot
+
+      - name: Run autopilot script
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEY1: ${{ secrets.GEMINI_API_KEY1 }}
+          GEMINI_API_KEY2: ${{ secrets.GEMINI_API_KEY2 }}
+          GEMINI_API_KEY3: ${{ secrets.GEMINI_API_KEY3 }}
+          GEMINI_API_KEY4: ${{ secrets.GEMINI_API_KEY4 }}
+          GEMINI_API_KEY5: ${{ secrets.GEMINI_API_KEY5 }}
+          GEMINI_IMAGE_ALLOW_EXTERNAL_FALLBACK: "false"
+          GEMINI_IMAGE_API_ENABLED: "false"
+          INPUT_TOPIC: ${{ inputs.topic }}
+          INPUT_PRESET: ${{ inputs.preset }}
+          INPUT_STYLE: ${{ inputs.style }}
+          INPUT_CHARACTER: ${{ inputs.character }}
+          INPUT_VOICE: ${{ inputs.voice }}
+          INPUT_ASPECT_RATIO: ${{ inputs.aspect_ratio }}
+          INPUT_SCENE_COUNT: ${{ inputs.scene_count }}
+          INPUT_SHOTS_PER_SCENE: ${{ inputs.shots_per_scene }}
+          INPUT_FPS: ${{ inputs.fps }}
+          INPUT_EPISODE_TAG: ${{ inputs.episode_tag }}
+          INPUT_VIDEO_FORMAT: ${{ inputs.video_format }}
+          INPUT_MOTION_STYLE: ${{ inputs.motion_style }}
+          INPUT_USE_AI_IMAGES: ${{ inputs.use_ai_images }}
+          INPUT_TEXT_MODEL: ${{ inputs.text_model }}
+          INPUT_IMAGE_MODEL: ${{ inputs.image_model }}
+        run: |
+          set -euo pipefail
+          python3 scripts/autopilot.py \
+            --topic "${INPUT_TOPIC:-Kenapa lampu minimarket tetap terang tengah malam}" \
+            --preset "${INPUT_PRESET:-fakta_unik}" \
+            --style "${INPUT_STYLE:-animasi_3d}" \
+            --character "${INPUT_CHARACTER:-penjaga_toko}" \
+            --voice "${INPUT_VOICE:-ardi_kalem}" \
+            --aspect-ratio "${INPUT_ASPECT_RATIO:-9:16}" \
+            --scene-count "${INPUT_SCENE_COUNT:-6}" \
+            --shots-per-scene "${INPUT_SHOTS_PER_SCENE:-4}" \
+            --fps "${INPUT_FPS:-24}" \
+            --episode-tag "${INPUT_EPISODE_TAG:-EP01}" \
+            --video-format "${INPUT_VIDEO_FORMAT:-semua}" \
+            --motion-style "${INPUT_MOTION_STYLE:-halus}" \
+            --use-ai-images "${INPUT_USE_AI_IMAGES:-true}" \
+            --text-model "${INPUT_TEXT_MODEL:-gemini-3.5-flash-lite}" \
+            --image-model "${INPUT_IMAGE_MODEL:-gemini-3.1-flash-lite-image}" \
+            --out-dir "output/autopilot"
+
+      - name: Verify generated artifacts
+        run: |
+          set -euo pipefail
+          cd output/autopilot
+          ls -lh
+          test -s final.mp4
+          test -s visual-qc-report.json
+          cat visual-qc-report.json
+          python3 - <<'PYQC'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("visual-qc-report.json").read_text(encoding="utf-8"))
+          if report.get("conclusion") != "PASS":
+              raise SystemExit("Technical QC failed; see visual-qc-report.json")
+          print("Technical QC passed. AI readiness:", report.get("production_readiness"))
+          PYQC
+
+      - name: Upload video and QC artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autopilot-studio-${{ github.run_id }}
+          path: |
+            output/autopilot/final.mp4
+            output/autopilot/visual-qc-report.json
+            output/autopilot/storyboard.json
+            output/autopilot/subtitles.srt
+            output/autopilot/publish-pack.txt
+            output/autopilot/prompts.txt
+            output/autopilot/contact-sheet.png
+            output/autopilot/i2v-prompts.txt
+          if-no-files-found: ignore
