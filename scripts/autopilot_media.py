@@ -2,18 +2,19 @@ import base64
 import json
 import re
 import subprocess
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 MOOD_PROSODY = {
-    "hook": ("+6%", "+4Hz"),
-    "penasaran": ("+2%", "+3Hz"),
+    "hook": ("+4%", "+2Hz"),
+    "penasaran": ("+1%", "+2Hz"),
     "jelas": ("+0%", "+0Hz"),
-    "tegang": ("-4%", "-3Hz"),
-    "lucu": ("+8%", "+6Hz"),
-    "hangat": ("-2%", "+2Hz"),
-    "punch": ("+5%", "+4Hz"),
+    "tegang": ("-3%", "-2Hz"),
+    "lucu": ("+5%", "+4Hz"),
+    "hangat": ("-2%", "+1Hz"),
+    "punch": ("+3%", "+2Hz"),
 }
 
 
@@ -23,10 +24,17 @@ def parse_api_keys(raw_keys):
     parts = re.split(r"[\s,;]+", str(raw_keys).strip())
     keys = []
     for k in parts:
-        cleaned = k.strip().strip('"').strip("'")
+        cleaned = k.strip().strip('"').strip("'").strip("[]")
         if cleaned and cleaned not in keys:
             keys.append(cleaned)
     return keys
+
+
+def _clean_url(raw_url):
+    u = str(raw_url or "").strip().strip('"').strip("'")
+    u = re.sub(r"^\[+", "", u).strip()
+    u = re.sub(r"\]+$", "", u).strip()
+    return u
 
 
 def read_err(err):
@@ -66,8 +74,11 @@ def fit_canvas(src_path, w, h, dst_path):
 
 
 def _download_binary(url, out_path, timeout=35):
+    clean_u = _clean_url(url)
+    if not (clean_u.startswith("http://") or clean_u.startswith("https://")):
+        raise ValueError(f"URL tidak valid: {clean_u[:80]}")
     req = urllib.request.Request(
-        url,
+        clean_u,
         headers={
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             "Accept": "image/*,*/*;q=0.8",
@@ -103,7 +114,7 @@ def _fetch_openverse_image(query, out_png, w, h):
         payload = json.loads(resp.read().decode("utf-8"))
     results = payload.get("results") or []
     for item in results:
-        img_url = item.get("url") or item.get("thumbnail")
+        img_url = _clean_url(item.get("url") or item.get("thumbnail"))
         if not img_url:
             continue
         try:
@@ -118,6 +129,7 @@ def _fetch_openverse_image(query, out_png, w, h):
 
 
 def _try_gemini_image_single_key(endpoint_url, prompt, ratio, api_key, w, h, out_png):
+    clean_ep = _clean_url(endpoint_url)
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -126,7 +138,7 @@ def _try_gemini_image_single_key(endpoint_url, prompt, ratio, api_key, w, h, out
         },
     }
     req = urllib.request.Request(
-        endpoint_url,
+        clean_ep,
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
     )
@@ -220,7 +232,7 @@ def _run_edge_tts(text, voice_name, rate, pitch, out_mp3):
 
 def _run_espeak_fallback(text, out_wav):
     subprocess.run(
-        ["espeak-ng", "-v", "id", "-s", "165", "-w", str(out_wav), text],
+        ["espeak-ng", "-v", "id", "-s", "160", "-w", str(out_wav), text],
         check=True,
         timeout=30,
     )
@@ -238,12 +250,15 @@ def synthesize_voice(text, voice_key, voice_spec, work_dir, idx, mood="jelas"):
             candidates.append(alt)
 
     for v_name in candidates:
-        try:
-            _run_edge_tts(text, v_name, rate_mod, pitch_mod, mp3_path)
-            if mp3_path.exists() and mp3_path.stat().st_size > 500:
-                return mp3_path, f"edge-tts:{voice_key}:{mood}"
-        except Exception:
-            continue
+        for attempt in range(2):
+            try:
+                _run_edge_tts(text, v_name, rate_mod, pitch_mod, mp3_path)
+                if mp3_path.exists() and mp3_path.stat().st_size > 500:
+                    return mp3_path, f"edge-tts:{voice_key}:{mood}"
+            except Exception:
+                if attempt == 0:
+                    time.sleep(0.8)
+                continue
 
     wav_path = work_dir / f"tts-{idx:02d}.wav"
     _run_espeak_fallback(text, wav_path)
