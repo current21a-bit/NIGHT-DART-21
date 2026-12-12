@@ -44,6 +44,18 @@ from autopilot_render import (
 from autopilot_stage import render_actor_clip
 
 
+def _clean_model_name(raw_name, fallback):
+    cleaned = str(raw_name or "").strip().strip('"').strip("'")
+    cleaned = re.sub(r"^\[+", "", cleaned).strip() cleaned = re.sub(r"\]+$", "", cleaned).strip()
+    if cleaned.startswith("models/"):
+        cleaned = cleaned[len("models/") :].strip()
+    if not cleaned:
+        return fallback
+    if cleaned == "gemini-2.5-flash" and fallback == DEFAULT_TEXT_MODEL:
+        return DEFAULT_TEXT_MODEL
+    return cleaned
+
+
 def _collect_gemini_keys():
     raw_parts = []
     for env_name in (
@@ -67,7 +79,7 @@ def _split_keys(raw_keys):
     parts = re.split(r"[\s,;]+", str(raw_keys).strip())
     out = []
     for p in parts:
-        cleaned = p.strip().strip('"').strip("'")
+        cleaned = p.strip().strip('"').strip("'").strip("[]")
         if cleaned and cleaned not in out:
             out.append(cleaned)
     return out
@@ -85,7 +97,8 @@ def _read_err(err):
 
 
 def _call_gemini_text_single_key(model_name, prompt, api_key):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+    clean_model = _clean_model_name(model_name, DEFAULT_TEXT_MODEL)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -169,6 +182,7 @@ def _fallback_scenes(topic, preset_key, style_key, char_key, scene_count, shots_
 
 def generate_storyboard(topic, preset_key, style_key, char_key, scene_count, shots_per_scene, text_model, api_key):
     keys = _split_keys(api_key)
+    clean_model = _clean_model_name(text_model, DEFAULT_TEXT_MODEL)
     style_hint = STYLES.get(style_key, {}).get("prompt", "stylized 3D miniature diorama, warm rim light")
     char_hint = f"consistent character design for '{char_key}', expressive face, natural posture"
 
@@ -186,7 +200,7 @@ def generate_storyboard(topic, preset_key, style_key, char_key, scene_count, sho
     last_err = None
     for k_idx, k_val in enumerate(keys):
         try:
-            raw_txt = _call_gemini_text_single_key(text_model, prompt, k_val)
+            raw_txt = _call_gemini_text_single_key(clean_model, prompt, k_val)
             parsed = _extract_json_block(raw_txt)
             raw_scenes = parsed.get("scenes") or []
             if not raw_scenes:
@@ -231,7 +245,7 @@ def generate_storyboard(topic, preset_key, style_key, char_key, scene_count, sho
                         "mood": mood,
                     }
                 )
-            return scenes, f"{text_model}#k{k_idx + 1}", None
+            return scenes, f"{clean_model}#k{k_idx + 1}", None
         except Exception as err:
             last_err = f"k{k_idx + 1}: {_read_err(err)}"
 
@@ -328,6 +342,9 @@ def main():
     fps = max(12, min(30, int(args.fps)))
     use_ai_images = str(args.use_ai_images).strip().lower() in ("1", "true", "yes", "ya", "on")
 
+    text_model = _clean_model_name(args.text_model, DEFAULT_TEXT_MODEL)
+    img_model = _clean_model_name(args.image_model, DEFAULT_IMAGE_MODEL)
+
     out_dir = Path(args.out_dir)
     work_dir = out_dir / "_work"
     if work_dir.exists():
@@ -337,7 +354,7 @@ def main():
 
     api_key = _collect_gemini_keys()
     keys = _split_keys(api_key)
-    img_url = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){args.image_model}:generateContent"
+    img_url = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){img_model}:generateContent"
 
     scenes, script_source, text_err = generate_storyboard(
         topic=args.topic,
@@ -346,7 +363,7 @@ def main():
         char_key=char_key,
         scene_count=scene_count,
         shots_per_scene=shots_per_scene,
-        text_model=args.text_model,
+        text_model=text_model,
         api_key=api_key,
     )
 
