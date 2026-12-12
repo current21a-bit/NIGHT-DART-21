@@ -17,6 +17,18 @@ MOOD_PROSODY = {
 }
 
 
+def parse_api_keys(raw_keys):
+    if not raw_keys:
+        return []
+    parts = re.split(r"[\s,;]+", str(raw_keys).strip())
+    keys = []
+    for k in parts:
+        cleaned = k.strip().strip('"').strip("'")
+        if cleaned and cleaned not in keys:
+            keys.append(cleaned)
+    return keys
+
+
 def read_err(err):
     if hasattr(err, "read"):
         try:
@@ -74,8 +86,6 @@ def _extract_visual_keywords(prompt):
         return "night convenience store neon street lights city"
     if any(k in low for k in ("motorcycle", "ojek", "driver", "rider", "coffee", "cup")):
         return "night street city lights rain road bokeh"
-    if any(k in low for k in ("borobudur", "temple", "ancient", "stone", "stupa")):
-        return "ancient stone temple sunrise mist landscape"
     words = re.findall(r"[a-zA-Z]{4,}", low)
     stop = {"with", "from", "that", "this", "shot", "scene", "style", "stylized", "diorama", "light", "warm", "rich", "text", "watermark"}
     picked = [w for w in words if w not in stop][:5]
@@ -107,38 +117,50 @@ def _fetch_openverse_image(query, out_png, w, h):
     raise RuntimeError("Tidak ada foto Openverse yang berhasil diunduh")
 
 
-def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
+def _try_gemini_image_single_key(endpoint_url, prompt, ratio, api_key, w, h, out_png):
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseModalities": ["IMAGE", "TEXT"],
+            "imageConfig": {"aspectRatio": ratio},
+        },
+    }
+    req = urllib.request.Request(
+        endpoint_url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+    )
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    for cand in data.get("candidates") or []:
+        for part in (cand.get("content") or {}).get("parts") or []:
+            inline = part.get("inlineData") or part.get("inline_data")
+            if inline and inline.get("data"):
+                raw_path = out_png.with_suffix(".raw.img")
+                raw_path.write_bytes(base64.b64decode(inline["data"]))
+                fit_canvas(raw_path, w, h, out_png)
+                raw_path.unlink(missing_ok=True)
+                return True
+    return False
+
+
+def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png, key_offset=0):
     errors = []
+    keys = parse_api_keys(api_key)
 
-    if api_key:
-        try:
-            body = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "responseModalities": ["IMAGE", "TEXT"],
-                    "imageConfig": {"aspectRatio": ratio},
-                },
-            }
-            req = urllib.request.Request(
-                endpoint_url,
-                data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-            )
-            with urllib.request.urlopen(req, timeout=45) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-
-            for cand in data.get("candidates") or []:
-                for part in (cand.get("content") or {}).get("parts") or []:
-                    inline = part.get("inlineData") or part.get("inline_data")
-                    if inline and inline.get("data"):
-                        raw_path = out_png.with_suffix(".raw.img")
-                        raw_path.write_bytes(base64.b64decode(inline["data"]))
-                        fit_canvas(raw_path, w, h, out_png)
-                        raw_path.unlink(missing_ok=True)
-                        return "gemini-image"
-            errors.append("Gemini Image kosong")
-        except Exception as err:
-            errors.append(read_err(err))
+    if keys:
+        n = len(keys)
+        start = int(key_offset or 0) % n
+        ordered = [((start + i) % n, keys[(start + i) % n]) for i in range(n)]
+        for key_idx, k_val in ordered:
+            try:
+                ok = _try_gemini_image_single_key(endpoint_url, prompt, ratio, k_val, w, h, out_png)
+                if ok:
+                    return f"gemini-image#k{key_idx + 1}"
+                errors.append(f"k{key_idx + 1}: kosong")
+            except Exception as err:
+                errors.append(f"k{key_idx + 1}: {read_err(err)}")
 
     encoded_prompt = urllib.parse.quote(prompt[:320])
     seed = abs(hash(prompt)) % 999999
