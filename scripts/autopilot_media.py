@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import subprocess
 import urllib.parse
 import urllib.request
@@ -56,15 +57,54 @@ def _download_binary(url, out_path, timeout=35):
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             "Accept": "image/*,*/*;q=0.8",
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = resp.read()
-    if not data or len(data) < 3000:
+    if not data or len(data) < 3500:
         raise ValueError("Data gambar kosong atau terlalu kecil")
     out_path.write_bytes(data)
+
+
+def _extract_visual_keywords(prompt):
+    low = (prompt or "").lower()
+    if any(k in low for k in ("convenience store", "minimarket", "store", "shop", "counter", "neon")):
+        return "night convenience store neon street lights city"
+    if any(k in low for k in ("motorcycle", "ojek", "driver", "rider", "coffee", "cup")):
+        return "night street city lights rain road bokeh"
+    if any(k in low for k in ("borobudur", "temple", "ancient", "stone", "stupa")):
+        return "ancient stone temple sunrise mist landscape"
+    words = re.findall(r"[a-zA-Z]{4,}", low)
+    stop = {"with", "from", "that", "this", "shot", "scene", "style", "stylized", "diorama", "light", "warm", "rich", "text", "watermark"}
+    picked = [w for w in words if w not in stop][:5]
+    return " ".join(picked) if picked else "cinematic night city lights atmospheric"
+
+
+def _fetch_openverse_image(query, out_png, w, h):
+    q = urllib.parse.quote(query)
+    api_url = f"https://api.openverse.org/v1/images/?q={q}&page_size=8&aspect_ratio={'tall' if h > w else 'wide'}"
+    req = urllib.request.Request(
+        api_url,
+        headers={"User-Agent": "NIGHT-DART-21/1.0 (contact@example.com)"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    results = payload.get("results") or []
+    for item in results:
+        img_url = item.get("url") or item.get("thumbnail")
+        if not img_url:
+            continue
+        try:
+            raw_path = out_png.with_suffix(".ov.jpg")
+            _download_binary(img_url, raw_path, timeout=25)
+            fit_canvas(raw_path, w, h, out_png)
+            raw_path.unlink(missing_ok=True)
+            return "openverse-photo"
+        except Exception:
+            continue
+    raise RuntimeError("Tidak ada foto Openverse yang berhasil diunduh")
 
 
 def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
@@ -96,25 +136,30 @@ def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
                         fit_canvas(raw_path, w, h, out_png)
                         raw_path.unlink(missing_ok=True)
                         return "gemini-image"
-            errors.append("Gemini Image tidak mengembalikan data gambar")
+            errors.append("Gemini Image kosong")
         except Exception as err:
             errors.append(read_err(err))
 
-    encoded_prompt = urllib.parse.quote(prompt[:360])
+    encoded_prompt = urllib.parse.quote(prompt[:320])
     seed = abs(hash(prompt)) % 999999
-    for model_name in ("flux", "turbo"):
-        poll_url = (
-            f"https://image.pollinations.ai/prompt/{encoded_prompt}"
-            f"?width={w}&height={h}&model={model_name}&nologo=true&seed={seed}"
-        )
-        try:
-            raw_path = out_png.with_suffix(f".{model_name}.jpg")
-            _download_binary(poll_url, raw_path, timeout=35)
-            fit_canvas(raw_path, w, h, out_png)
-            raw_path.unlink(missing_ok=True)
-            return f"pollinations-{model_name}"
-        except Exception as err:
-            errors.append(f"{model_name}: {read_err(err)}")
+    poll_url = (
+        f"https://image.pollinations.ai/prompt/{encoded_prompt}"
+        f"?width={w}&height={h}&model=flux&nologo=true&seed={seed}"
+    )
+    try:
+        raw_path = out_png.with_suffix(".poll.jpg")
+        _download_binary(poll_url, raw_path, timeout=25)
+        fit_canvas(raw_path, w, h, out_png)
+        raw_path.unlink(missing_ok=True)
+        return "pollinations-flux"
+    except Exception as err:
+        errors.append(f"Pollinations: {read_err(err)}")
+
+    try:
+        kw = _extract_visual_keywords(prompt)
+        return _fetch_openverse_image(kw, out_png, w, h)
+    except Exception as err:
+        errors.append(f"Openverse: {read_err(err)}")
 
     raise RuntimeError(" | ".join(errors) if errors else "Gagal membuat gambar AI")
 
@@ -163,7 +208,6 @@ def synthesize_voice(text, voice_key, voice_spec, work_dir, idx, mood="jelas"):
     rate_mod, pitch_mod = MOOD_PROSODY.get(mood, ("+0%", "+0Hz"))
     base_voice = _extract_edge_voice(voice_spec)
     mp3_path = work_dir / f"tts-{idx:02d}.mp3"
-
     candidates = []
     if "Neural" in base_voice:
         candidates.append(base_voice)
