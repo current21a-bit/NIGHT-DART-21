@@ -1,87 +1,161 @@
+import math
+import shutil
+import struct
 import subprocess
+import wave
 from pathlib import Path
-from PIL import Image
-from autopilot_media import fit_canvas
 
-ASSETS_ROOT = Path("assets")
-CLIP_EXTS = (".mp4", ".mov", ".webm")
-IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
-BGM_CANDIDATES = ("bgm.mp3", "bgm.wav", "bgm.m4a")
 
-def find_scene_clip(idx, root=ASSETS_ROOT):
-    folder = root / "clips"
-    for ext in CLIP_EXTS:
-        path = folder / f"scene-{idx:02d}{ext}"
-        if path.exists() and path.stat().st_size > 1024:
-            return path
-    return None
+def _write_png_solid(path, w, h, rgba):
+    r, g, b, a = rgba
 
-def find_scene_image(idx, root=ASSETS_ROOT):
-    folder = root / "scenes"
-    for ext in IMAGE_EXTS:
-        path = folder / f"scene-{idx:02d}{ext}"
-        if path.exists() and path.stat().st_size > 512:
-            return path
-    return None
+    def chunk(tag, data):
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
 
-def find_bgm(root=ASSETS_ROOT):
-    folder = root / "audio"
-    for name in BGM_CANDIDATES:
-        path = folder / name
-        if path.exists() and path.stat().st_size > 1024:
-            return path
-    return None
+    raw_rows = []
+    row_bytes = bytes([r, g, b, a]) * w
+    for _ in range(h):
+        raw_rows.append(b"\x00" + row_bytes)
+    compressed = zlib.compress(b"".join(raw_rows), level=6)
 
-def find_character_rig(char_key, root=ASSETS_ROOT):
-    folder = root / "characters" / char_key
-    idle = folder / "idle.png"
-    if not idle.exists() or idle.stat().st_size < 512:
+    ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", compressed)
+        + chunk(b"IEND", b"")
+    )
+    path.write_bytes(png)
+
+
+def find_character_rig(char_key):
+    if not char_key or str(char_key).strip().lower() in ("none", "tanpa_karakter", "off"):
         return None
-    talk = folder / "talk.png"
-    blink = folder / "blink.png"
-    return {
-        "idle": idle,
-        "talk": talk if talk.exists() and talk.stat().st_size > 512 else idle,
-        "blink": blink if blink.exists() and blink.stat().st_size > 512 else idle,
-    }
+    slug = str(char_key).strip().lower()
+    base_dirs = [
+        Path("assets/characters") / slug,
+        Path("assets/rigs") / slug,
+    ]
+    for d in base_dirs:
+        idle_p = d / "idle.png"
+        talk_p = d / "talk.png"
+        blink_p = d / "blink.png"
+        if idle_p.exists() and talk_p.exists() and blink_p.exists():
+            return {"idle": idle_p, "talk": talk_p, "blink": blink_p}
+    return None
 
-def prepare_clip(src_path, dur, w, h, fps, out_mp4):
-    vf = (
-        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
-        f"crop={w}:{h},fps={fps},setsar=1,format=yuv420p"
-    )
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error",
-            "-stream_loop", "-1", "-i", str(src_path),
-            "-t", f"{dur:.3f}", "-an", "-vf", vf,
-            "-c:v", "libx264", "-movflags", "+faststart", str(out_mp4),
-        ],
-        check=True,
-    )
 
-def prepare_image(src_path, w, h, out_png):
-    with Image.open(src_path) as img:
-        fit_canvas(img, w, h).save(out_png)
+def ensure_character_rig(char_key, work_dir):
+    rig = find_character_rig(char_key)
+    if rig:
+        return rig
+    return None
 
-def mix_bgm(voice_wav, out_wav, dur, root=ASSETS_ROOT):
-    bgm = find_bgm(root)
-    if not bgm:
-        return voice_wav, None
-    fc = (
-        f"[1:a]volume=0.20,apad=whole_dur={dur:.3f},atrim=0:{dur:.3f}[bg];"
-        "[0:a]asplit=2[vo][sc];"
-        "[bg][sc]sidechaincompress=threshold=0.03:ratio=6:attack=25:release=250[duck];"
-        "[vo][duck]amix=inputs=2:duration=first:normalize=0[mix]"
+
+def ensure_music_bed(work_dir, duration_sec=75.0, sample_rate=22050):
+    out_wav = Path(work_dir) / "bgm-bed.wav"
+    total_samples = max(sample_rate, int(duration_sec * sample_rate))
+    freqs = (110.0, 164.81, 220.0)
+
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+
+        chunk_size = 4096
+        for start in range(0, total_samples, chunk_size):
+            end = min(total_samples, start + chunk_size)
+            frames = bytearray()
+            for i in range(start, end):
+                t = i / sample_rate
+                env = min(1.0, t / 2.0) * min(1.0, max(0.0, (duration_sec - t) / 2.0))
+                val = 0.0
+                for idx_f, freq in enumerate(freqs):
+                    lfo = 0.7 + 0.3 * math.sin(2.0 * math.pi * (0.07 + idx_f * 0.03) * t)
+                    val += math.sin(2.0 * math.pi * freq * t) * (0.035 / (idx_f + 1)) * lfo
+                sample_int = int(max(-32767, min(32767, val * env * 32767)))
+                frames.extend(struct.pack("<h", sample_int))
+            wf.writeframes(frames)
+
+    return out_wav
+
+
+def write_contact_sheet(video_path, out_png, cols=3, rows=2):
+    out_p = Path(out_png)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = out_p.parent / "_cs_frames"
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    count = max(1, cols * rows)
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(video_path),
+                "-vf",
+                f"fps=1/{max(1, 60 // count)},scale=320:-1",
+                "-frames:v",
+                str(count),
+                str(tmp_dir / "f-%02d.png"),
+            ],
+            check=True,
+        )
+        frames = sorted(tmp_dir.glob("f-*.png"))
+        if frames:
+            tile_filter = (
+                f"tile={cols}x{rows}:padding=8:margin=8:color=#0f172a"
+            )
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-v",
+                    "error",
+                    "-pattern_type",
+                    "glob",
+                    "-i",
+                    str(tmp_dir / "f-*.png"),
+                    "-vf",
+                    tile_filter,
+                    str(out_p),
+                ],
+                check=True,
+            )
+            if out_p.exists() and out_p.stat().st_size > 0:
+                return out_p
+    except Exception:
+        pass
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    _write_png_solid(out_p, cols * 160, rows * 280, (15, 23, 42, 255))
+    return out_p
+
+
+def build_i2v_kit(out_dir, scenes):
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for idx, sc in enumerate(scenes or [], start=1):
+        vo = str((sc or {}).get("vo") or "").strip()
+        vis = str((sc or {}).get("visual") or "").strip()
+        mood = str((sc or {}).get("mood") or "jelas").strip()
+        shot = str((sc or {}).get("shot") or "medium").strip()
+        lines.append(f"=== SCENE {idx:02d} ({shot} | {mood}) ===")
+        if vo:
+            lines.append(f"VO: {vo}")
+        if vis:
+            lines.append(
+                f"I2V Prompt: {vis}, subtle camera motion, smooth animation, no text, no watermark"
+            )
+        lines.append("")
+    (out_path / "i2v-prompts.txt").write_text(
+        "\n".join(lines).strip() + "\n", encoding="utf-8"
     )
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error",
-            "-i", str(voice_wav),
-            "-stream_loop", "-1", "-i", str(bgm),
-            "-filter_complex", fc, "-map", "[mix]",
-            "-t", f"{dur:.3f}", "-ar", "44100", "-ac", "1", str(out_wav),
-        ],
-        check=True,
-    )
-    return out_wav, bgm.name
