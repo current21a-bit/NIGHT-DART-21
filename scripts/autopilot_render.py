@@ -22,7 +22,7 @@ def _chunk_srt(scenes, clip_durs, xfade=0.25):
     for i, (sc, cdur) in enumerate(zip(scenes, clip_durs)):
         step = max(0.6, cdur - (xfade if i < len(scenes) - 1 else 0.0))
         words = sc["vo"].split()
-        chunks = [" ".join(words[j:j + 4]) for j in range(0, len(words), 4)] or [sc["vo"]]
+        chunks = [" ".join(words[j : j + 4]) for j in range(0, len(words), 4)] or [sc["vo"]]
         per = step / len(chunks)
         for k, chunk in enumerate(chunks):
             lines.append(f"{idx}\n{_fmt(cursor + k * per)} --> {_fmt(cursor + (k + 1) * per)}\n{chunk}\n")
@@ -45,7 +45,7 @@ def _publish_pack(ctx):
         f"Deskripsi: {hook} {twist}\n#Shorts {tag}",
         "",
         "[TIKTOK]",
-        "Target 60+ detik bila mengejar program monetisasi; pakai 8 adegan.",
+        "Target 60+ detik bila mengejar program monetisasi; pakai 8-12+ adegan.",
         f"Caption: {hook} {tag}",
         "",
         "[INSTAGRAM REELS]",
@@ -83,6 +83,13 @@ def _write_i2v_kit(base, clips, image_sources, clip_durs, ctx):
     (kit / "shot-list.json").write_text(json.dumps(shots, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
+def _voice_rel_path(base, v):
+    try:
+        return v.relative_to(base).as_posix()
+    except ValueError:
+        return v.resolve().as_posix()
+
+
 def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx):
     xfade = 0.25
     video_path = base / "video.mp4"
@@ -91,11 +98,11 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
     else:
         filters = []
         cur = "[0:v]"
-        offset = clip_durs[0] - xfade
+        offset = max(0.35, clip_durs[0] - xfade)
         for idx in range(1, len(clips)):
             filters.append(f"{cur}[{idx}:v]xfade=transition=fade:duration={xfade}:offset={offset:.3f}[v{idx}]")
             cur = f"[v{idx}]"
-            offset += clip_durs[idx] - xfade
+            offset += max(0.35, clip_durs[idx] - xfade)
         _run([
             "ffmpeg", "-y", "-v", "error",
             *[a for c in clips for a in ("-i", str(c))],
@@ -103,17 +110,13 @@ def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx)
             "-map", cur, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video_path),
         ])
 
-        srt_path = base / "subtitles.srt"
+    srt_path = base / "subtitles.srt"
     concat_path = base / "concat-a.txt"
     voice_path = base / "voice.wav"
-    concat_entries = []
-    for v in voices:
-        try:
-            rel = v.relative_to(base).as_posix()
-        except ValueError:
-            rel = v.resolve().as_posix()
-        concat_entries.append(f"file '{rel}'\n")
-    concat_path.write_text("".join(concat_entries), encoding="utf-8")
+    concat_path.write_text(
+        "".join(f"file '{_voice_rel_path(base, v)}'\n" for v in voices),
+        encoding="utf-8",
+    )
     srt_path.write_text(_chunk_srt(ctx["scenes"], clip_durs, xfade), encoding="utf-8")
     (base / "prompts.txt").write_text("\n".join(prompt_lines), encoding="utf-8")
     if ctx.get("video_format", "semua") in ("episodik", "semua"):
