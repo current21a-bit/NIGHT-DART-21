@@ -21,7 +21,6 @@ from autopilot_config import (
     resolve_character,
 )
 from autopilot_media import (
-    fit_canvas,
     generate_ai_image,
     probe_json,
     read_err,
@@ -30,11 +29,15 @@ from autopilot_media import (
 from autopilot_render import mux_and_qc
 from autopilot_stage import render_actor_clip
 
-GEMINI_TEXT_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-GEMINI_IMG_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
+GEMINI_TEXT_MODELS = [
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash-lite",
+]
+GEMINI_IMG_MODEL = "gemini-2.5-flash-image"
 
-SHOTS = ["medium", "close", "wide", "over", "close", "extreme", "medium", "wide"]
-MOODS = ["hook", "penasaran", "jelas", "tegang", "lucu", "hangat", "punch"]
+SHOTS = ["wide", "medium", "close", "over", "medium", "close", "wide", "over", "close", "medium", "wide", "close"]
+MOODS = ["hook", "penasaran", "jelas", "hangat", "tegang", "jelas", "lucu", "hangat", "penasaran", "jelas", "hangat", "punch"]
 
 
 def _env_bool(name, default=False):
@@ -54,101 +57,152 @@ def _extract_json(raw):
     cleaned = re.sub(r"^```(?:json)?|```$", "", (raw or "").strip(), flags=re.MULTILINE).strip()
     start, end = cleaned.find("{"), cleaned.rfind("}")
     if start == -1 or end == -1:
-        raise ValueError("Respons Gemini bukan JSON valid")
+        raise ValueError("Respons model bukan JSON valid")
     return json.loads(cleaned[start : end + 1])
 
 
-def _fallback_scenes(topic, preset_key, char_key, style_key, char_lock, scene_count):
-    preset_info = PRESETS.get(preset_key, PRESETS["fakta_unik"])
-    char_desc = CHARACTERS.get(char_key, CHARACTERS["tanpa_karakter"])["desc"]
-    style_desc = VISUAL_STYLES.get(style_key, VISUAL_STYLES["animasi_3d"])
-    lock_part = f", {char_lock}" if char_lock else ""
+def _clean_topic_phrase(topic):
+    t = re.sub(r"\s+", " ", (topic or "").strip())
+    return re.sub(r"^(kenapa|mengapa|bagaimana|apa)\s+", "", t, flags=re.IGNORECASE).strip() or t
 
-    templates = [
-        ("hook", f"Pernah kepikiran soal {topic}? Ini sisi yang jarang disadari."),
-        ("penasaran", f"Kalau diperhatikan dari dekat, {topic} punya alasan yang cukup masuk akal."),
-        ("jelas", f"Dalam kehidupan sehari-hari, hal seperti ini sering muncul tanpa kita sadari."),
-        ("tegang", f"Masalahnya, banyak orang keliru menebak penyebab di balik {topic}."),
-        ("lucu", f"Padahal penjelasannya sederhana, cuma kadang terdengar agak kocak."),
-        ("hangat", f"Begitu tahu polanya, kita bisa melihat situasi ini dengan lebih santai."),
-        ("jelas", f"Contoh kecilnya gampang banget ditemui di sekitar kita."),
-        ("punch", f"Nah, itulah alasan {topic} selalu bikin kita mikir dua kali."),
+
+def _build_character_bible(char_key, preset_key, topic, char_lock, style_key):
+    base_char = CHARACTERS.get(char_key, CHARACTERS["tanpa_karakter"])
+    style_desc = VISUAL_STYLES.get(style_key, VISUAL_STYLES["animasi_3d"])
+    lock_note = f", {char_lock}" if char_lock else ""
+    auto_trait = (
+        f"consistent character design for '{char_key}', expressive face, natural posture, "
+        f"adapted to story '{topic}' ({preset_key}), {style_desc}{lock_note}"
+    )
+    return {
+        "key": char_key,
+        "voice_default": base_char["voice"],
+        "visual_lock": f"{base_char['desc']}, {auto_trait}",
+    }
+
+
+def _fallback_scenes(topic, preset_key, char_bible, style_key, scene_count):
+    preset_info = PRESETS.get(preset_key, PRESETS["fakta_unik"])
+    style_desc = VISUAL_STYLES.get(style_key, VISUAL_STYLES["animasi_3d"])
+    char_lock_desc = char_bible["visual_lock"]
+    core = _clean_topic_phrase(topic)
+
+    base_beats = [
+        ("hook", f"Di tengah aktivitas sehari-hari, {core} sering memunculkan tanda tanya yang jarang kita gali sampai tuntas. Padahal kalau ditelusuri, ada inti cerita yang sangat dekat dengan pengalaman kita."),
+        ("penasaran", f"Secara perlahan, kita mulai melihat bahwa {core} tidak berdiri sendiri. Ada latar belakang, kebiasaan, dan faktor nyata yang saling terhubung di baliknya."),
+        ("jelas", f"Bagian terpentingnya terletak pada fungsi dan dampak langsungnya. Hal ini menentukan bagaimana orang bereaksi dan mengambil keputusan di situasi tersebut."),
+        ("hangat", f"Bayangkan suasana nyata ketika seseorang mengalaminya secara langsung. Detail kecil di sekitar sering memberi petunjuk yang jauh lebih jelas daripada sekadar teori."),
+        ("tegang", f"Tantangannya muncul ketika muncul salah paham atau tekanan keadaan. Di titik inilah ketelitian dan pemahaman yang benar sangat diuji."),
+        ("jelas", f"Jika kita membandingkan sudut pandang yang keliru dengan fakta yang lebih masuk akal, perbedaannya langsung terlihat jelas."),
+        ("lucu", f"Menariknya, dalam keseharian ada saja momen tak terduga yang bikin kita senyum tipis karena hal yang tadinya dikira rumit ternyata punya logika sederhana."),
+        ("hangat", f"Seiring cerita berjalan, karakter dan keadaan di sekitarnya memberi pelajaran praktis yang bisa langsung kita rasakan manfaatnya."),
+        ("penasaran", f"Kalau ditarik ke situasi yang lebih luas, pola seperti ini juga sering berulang dalam berbagai kisah dan keputusan hidup sehari-hari."),
+        ("jelas", f"Inti yang perlu dipegang adalah memahami sebab utamanya sebelum buru-buru menyimpulkan sesuatu."),
+        ("hangat", f"Pesan akhirnya mengajak kita untuk lebih peka, bijak, dan melihat persoalan dengan kepala dingin."),
+        ("punch", f"Pada akhirnya, kisah tentang {core} mengingatkan kita bahwa makna terbesarnya selalu kembali pada pelajaran yang bisa kita bawa pulang."),
     ]
+
     scenes = []
     for i in range(scene_count):
-        mood, vo = templates[i % len(templates)]
+        mood, vo = base_beats[i % len(base_beats)]
         shot = SHOTS[i % len(SHOTS)]
         visual = (
-            f"{style_desc}, {preset_info['setting']}, {char_desc}{lock_part}, "
-            f"scene {i + 1} about {topic}, {mood} atmosphere, no text"
+            f"realistic everyday scene inspired by {style_desc}, {preset_info['setting']}, "
+            f"{char_lock_desc}, scene {i + 1} focusing on core message of '{topic}', "
+            f"{mood} mood, natural lighting, no text, no watermark"
         )
         scenes.append({"vo": vo, "visual": visual, "shot": shot, "mood": mood})
     return scenes
 
 
-def _generate_scenes(topic, preset_key, char_key, style_key, char_lock, scene_count, api_key):
-    preset_info = PRESETS.get(preset_key, PRESETS["fakta_unik"])
-    char_desc = CHARACTERS.get(char_key, CHARACTERS["tanpa_karakter"])["desc"]
-    style_desc = VISUAL_STYLES.get(style_key, VISUAL_STYLES["animasi_3d"])
-    lock_part = f"\nDetail tambahan karakter/latar: {char_lock}" if char_lock else ""
-
-    if not api_key:
-        return _fallback_scenes(topic, preset_key, char_key, style_key, char_lock, scene_count), "fallback-template", None
-
-    prompt = (
-        f"Buat naskah video pendek bahasa Indonesia dengan {scene_count} adegan.\n"
-        f"Topik: {topic}\n"
-        f"Jenis cerita ({preset_key}): {preset_info['rule']}\n"
-        f"Latar bawaan: {preset_info['setting']}\n"
-        f"Gaya visual ({style_key}): {style_desc}\n"
-        f"Karakter ({char_key}): {char_desc}{lock_part}\n\n"
-        "Balas HANYA JSON valid dengan format:\n"
-        '{"scenes":[{"vo":"narasi singkat natural","visual":"prompt visual bahasa Inggris tanpa teks","shot":"medium","mood":"hook"}]}\n'
-        "Aturan:\n"
-        "- Adegan 1 wajib hook kuat.\n"
-        "- Adegan terakhir wajib punchline atau penutup berkesan.\n"
-        "- shot pilih dari: wide, medium, close, over, extreme.\n"
-        "- mood pilih dari: hook, penasaran, jelas, tegang, lucu, hangat, punch.\n"
-        "- vo natural untuk dibacakan narator, tanpa tanda baca aneh."
-    )
+def _call_gemini_text(model_name, prompt, api_key):
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.85, "responseMimeType": "application/json"},
     }
-    try:
-        data = json.loads(
-            urllib.request.urlopen(
-                urllib.request.Request(
-                    GEMINI_TEXT_URL,
-                    data=json.dumps(body).encode("utf-8"),
-                    headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-                ),
-                timeout=45,
-            ).read().decode("utf-8")
-        )
-        txt = ""
-        for cand in data.get("candidates") or []:
-            for part in (cand.get("content") or {}).get("parts") or []:
-                if part.get("text"):
-                    txt += part["text"]
-        parsed = _extract_json(txt)
-        raw_scenes = parsed.get("scenes") or []
-        if not raw_scenes:
-            raise ValueError("Daftar scenes kosong")
-        scenes = []
-        for idx, item in enumerate(raw_scenes[:scene_count]):
-            vo = str(item.get("vo") or "").strip() or _fallback_scenes(topic, preset_key, char_key, style_key, char_lock, scene_count)[idx]["vo"]
-            vis = str(item.get("visual") or "").strip()
-            full_vis = f"{style_desc}, {char_desc}{lock_part}, {vis}, no text" if vis else _fallback_scenes(topic, preset_key, char_key, style_key, char_lock, scene_count)[idx]["visual"]
-            shot = str(item.get("shot") or SHOTS[idx % len(SHOTS)]).strip().lower()
-            mood = str(item.get("mood") or MOODS[idx % len(MOODS)]).strip().lower()
-            scenes.append({"vo": vo, "visual": full_vis, "shot": shot, "mood": mood})
-        while len(scenes) < scene_count:
-            scenes.append(_fallback_scenes(topic, preset_key, char_key, style_key, char_lock, scene_count)[len(scenes)])
-        return scenes, "gemini-2.5-flash", None
-    except Exception as err:
-        err_msg = read_err(err)
-        return _fallback_scenes(topic, preset_key, char_key, style_key, char_lock, scene_count), "fallback-template", err_msg
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    txt = ""
+    for cand in data.get("candidates") or []:
+        for part in (cand.get("content") or {}).get("parts") or []:
+            if part.get("text"):
+                txt += part["text"]
+    return _extract_json(txt)
+
+
+def _generate_scenes(topic, preset_key, char_bible, style_key, scene_count, api_key):
+    preset_info = PRESETS.get(preset_key, PRESETS["fakta_unik"])
+    style_desc = VISUAL_STYLES.get(style_key, VISUAL_STYLES["animasi_3d"])
+    char_lock_desc = char_bible["visual_lock"]
+    fallback = _fallback_scenes(topic, preset_key, char_bible, style_key, scene_count)
+
+    if not api_key:
+        return fallback, char_bible, "fallback-structured", None
+
+    prompt = (
+        f"Kamu adalah penulis naskah, kreator karakter, dan sutradara konten, cerita, serta film berbahasa Indonesia.\n"
+        f"User hanya memberikan ide: {topic}\n"
+        f"Susun {scene_count} adegan yang mengalir utuh, tetap fokus pada inti & pesan utama, menarik ditonton, serta terasa hidup dan relatable dengan dunia nyata.\n"
+        f"Jenis cerita ({preset_key}): {preset_info['rule']}\n"
+        f"Latar bawaan: {preset_info['setting']}\n"
+        f"Gaya visual ({style_key}): {style_desc}\n"
+        f"Profil karakter awal: {char_lock_desc}\n\n"
+        "ATURAN UTAMA:\n"
+        "1. Buat profil 'character_profile' yang konsisten (penampilan, kepribadian, peran dalam cerita) agar karakter terasa hidup dan konsisten di seluruh adegan.\n"
+        "2. Setiap adegan harus menggerakkan cerita/pesan maju ke inti—jangan berputar-putar atau mengulang kalimat judul mentah.\n"
+        "3. Tiap 'vo' berisi narasi bahasa Indonesia yang natural, mengalir, dan bermakna (sekitar 28-45 kata per adegan) agar durasi leluasa dan pesan tersampaikan penuh.\n"
+        "4. Tiap 'visual' ditulis dalam bahasa Inggris dengan detail adegan dunia nyata yang kuat, ekspresi & gestur natural, pencahayaan sesuai mood, tanpa teks di gambar.\n\n"
+        "Balas HANYA JSON valid:\n"
+        '{"character_profile":"...","scenes":[{"vo":"...","visual":"...","shot":"medium","mood":"hook"}]}'
+    )
+
+    last_err = None
+    for model_name in GEMINI_TEXT_MODELS:
+        try:
+            parsed = _call_gemini_text(model_name, prompt, api_key)
+            raw_scenes = parsed.get("scenes") or []
+            if not raw_scenes:
+                raise ValueError("Daftar scenes kosong")
+
+            created_profile = str(parsed.get("character_profile") or "").strip()
+            active_bible = dict(char_bible)
+            if created_profile:
+                active_bible["visual_lock"] = f"{created_profile}, {char_bible['visual_lock']}"
+
+            scenes = []
+            for idx, item in enumerate(raw_scenes[:scene_count]):
+                fb = fallback[idx]
+                vo = str(item.get("vo") or "").strip()
+                if len(vo.split()) < 8:
+                    vo = fb["vo"]
+                vis = str(item.get("visual") or "").strip()
+                full_vis = (
+                    f"realistic everyday scene, {style_desc}, {active_bible['visual_lock']}, {vis}, no text, no watermark"
+                    if vis
+                    else fb["visual"]
+                )
+                shot = str(item.get("shot") or SHOTS[idx % len(SHOTS)]).strip().lower()
+                if shot not in ("wide", "medium", "close", "over", "extreme"):
+                    shot = SHOTS[idx % len(SHOTS)]
+                mood = str(item.get("mood") or MOODS[idx % len(MOODS)]).strip().lower()
+                if mood not in ("hook", "penasaran", "jelas", "tegang", "lucu", "hangat", "punch"):
+                    mood = MOODS[idx % len(MOODS)]
+                scenes.append({"vo": vo, "visual": full_vis, "shot": shot, "mood": mood})
+
+            while len(scenes) < scene_count:
+                scenes.append(fallback[len(scenes)])
+
+            return scenes, active_bible, model_name, None
+        except Exception as err:
+            last_err = read_err(err)
+
+    return fallback, char_bible, "fallback-structured", last_err
 
 
 def _audio_to_wav(src_audio, dst_wav):
@@ -191,7 +245,8 @@ def main():
     char_choice = os.getenv("CHARACTER_TYPE", "auto").strip() or "auto"
     motion_key = os.getenv("MOTION_STYLE", "halus").strip() or "halus"
     voice_choice = os.getenv("TTS_VOICE", "auto").strip() or "auto"
-    scene_count = max(1, min(12, int(os.getenv("SCENE_COUNT", "6") or "6")))
+    # Tidak dibatasi angka kecil; izinkan adegan panjang hingga 60 adegan untuk cerita/film panjang
+    scene_count = max(1, min(60, int(os.getenv("SCENE_COUNT", "10") or "10")))
     topic = os.getenv("TOPIC", "Kenapa lampu minimarket tetap terang tengah malam").strip() or "Kenapa lampu minimarket tetap terang tengah malam"
     char_lock = os.getenv("CHAR_LOCK", "").strip()
     ratio = os.getenv("RATIO", "9:16").strip() or "9:16"
@@ -204,10 +259,12 @@ def main():
         style_key = "animasi_3d"
 
     char_key = resolve_character(char_choice, preset_key, topic)
+    char_bible = _build_character_bible(char_key, preset_key, topic, char_lock, style_key)
+
     if voice_choice in VOICES:
         voice_key = voice_choice
     else:
-        voice_key = CHARACTERS.get(char_key, CHARACTERS["tanpa_karakter"])["voice"]
+        voice_key = char_bible["voice_default"]
     voice_spec = VOICES.get(voice_key, VOICES["ardi_santai"])
 
     w, h = _ratio_dims(ratio)
@@ -217,8 +274,11 @@ def main():
     base.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
 
-    scenes, script_source, last_text_err = _generate_scenes(
-        topic, preset_key, char_key, style_key, char_lock, scene_count, api_key
+    scenes, char_bible, script_source, last_text_err = _generate_scenes(
+        topic, preset_key, char_bible, style_key, scene_count, api_key
+    )
+    (base / "character-bible.json").write_text(
+        json.dumps(char_bible, indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
     clips = []
@@ -229,6 +289,7 @@ def main():
     tts_engines = set()
     last_image_err = None
     has_rig = find_character_rig(char_key) is not None
+    img_url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMG_MODEL}:generateContent"
 
     for idx, sc in enumerate(scenes, 1):
         prompt_lines.append(f"[Scene {idx:02d} | {sc['shot']} | {sc['mood']}] {sc['visual']}")
@@ -240,7 +301,7 @@ def main():
         wav_parts.append(part_wav)
 
         voice_dur = float(probe_json(part_wav)["format"]["duration"])
-        cdur = max(2.2, voice_dur + 0.30)
+        cdur = max(3.2, voice_dur + 0.65)
         clip_durs.append(cdur)
 
         clip_path = work / f"clip-{idx:02d}.mp4"
@@ -258,15 +319,21 @@ def main():
             image_sources.append(f"local-image:{local_img.name}")
         elif use_ai_images and api_key:
             try:
-                generate_ai_image(GEMINI_IMG_URL, sc["visual"], ratio, api_key, w, h, still_path)
+                generate_ai_image(img_url, sc["visual"], ratio, api_key, w, h, still_path)
                 _animate_still(still_path, cdur, w, h, fps, motion_key, clip_path)
                 image_sources.append("gemini-image")
             except Exception as err:
                 last_image_err = read_err(err)
-                render_actor_clip(preset_key, style_key, char_key, idx, cdur, w, h, fps, part_wav, clip_path, sc["shot"])
+                render_actor_clip(
+                    preset_key, style_key, char_key, idx, cdur, w, h, fps,
+                    part_wav, clip_path, sc["shot"], sc["mood"], sc["vo"]
+                )
                 image_sources.append("stage-rig" if has_rig else "stage-svg")
         else:
-            render_actor_clip(preset_key, style_key, char_key, idx, cdur, w, h, fps, part_wav, clip_path, sc["shot"])
+            render_actor_clip(
+                preset_key, style_key, char_key, idx, cdur, w, h, fps,
+                part_wav, clip_path, sc["shot"], sc["mood"], sc["vo"]
+            )
             image_sources.append("stage-rig" if has_rig else "stage-svg")
 
         clips.append(clip_path)
@@ -283,7 +350,7 @@ def main():
             "motion_style": motion_key,
             "tts_voice": voice_key,
             "aspect_ratio": ratio,
-            "scene_count": scene_count,
+            "scene_count": len(scenes),
         },
         "gemini_key_present": bool(api_key),
         "use_ai_images": use_ai_images,
