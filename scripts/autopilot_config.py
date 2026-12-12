@@ -1,4 +1,4 @@
-DEFAULT_TEXT_MODEL = "gemini-2.5-flash"
+DEFAULT_TEXT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_IMAGE_MODEL = "gemini-2.5-flash-image"
 
 MOOD_SHOTS = {
