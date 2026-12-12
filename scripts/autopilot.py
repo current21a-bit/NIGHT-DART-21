@@ -46,7 +46,8 @@ from autopilot_stage import render_actor_clip
 
 def _clean_model_name(raw_name, fallback):
     cleaned = str(raw_name or "").strip().strip('"').strip("'")
-    cleaned = re.sub(r"^\[+", "", cleaned).strip() cleaned = re.sub(r"\]+$", "", cleaned).strip()
+    cleaned = re.sub(r"^\[+", "", cleaned).strip() 
+    cleaned = re.sub(r"\]+$", "", cleaned).strip()
     if cleaned.startswith("models/"):
         cleaned = cleaned[len("models/") :].strip()
     if not cleaned:
