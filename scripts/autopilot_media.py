@@ -118,6 +118,20 @@ def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
     raise RuntimeError(" | ".join(errors) if errors else "Gagal membuat gambar AI")
 
 
+def _extract_edge_voice(voice_spec):
+    if isinstance(voice_spec, dict):
+        return str(voice_spec.get("edge") or voice_spec.get("voice") or "id-ID-ArdiNeural").strip()
+    if isinstance(voice_spec, (tuple, list)):
+        for item in voice_spec:
+            if isinstance(item, str) and "Neural" in item:
+                return item.strip()
+        if voice_spec and isinstance(voice_spec[0], str):
+            return voice_spec[0].strip()
+    if isinstance(voice_spec, str) and voice_spec.strip():
+        return voice_spec.strip()
+    return "id-ID-ArdiNeural"
+
+
 def _run_edge_tts(text, voice_name, rate, pitch, out_mp3):
     cmd = [
         "edge-tts",
@@ -131,31 +145,3 @@ def _run_edge_tts(text, voice_name, rate, pitch, out_mp3):
 
 
 def _run_espeak_fallback(text, out_wav):
-    subprocess.run(
-        ["espeak-ng", "-v", "id", "-s", "165", "-w", str(out_wav), text],
-        check=True,
-        timeout=30,
-    )
-
-
-def synthesize_voice(text, voice_key, voice_spec, work_dir, idx, mood="jelas"):
-    rate_mod, pitch_mod = MOOD_PROSODY.get(mood, ("+0%", "+0Hz"))
-    base_voice = voice_spec.get("edge", "id-ID-ArdiNeural")
-    mp3_path = work_dir / f"tts-{idx:02d}.mp3"
-
-    candidates = [base_voice]
-    for alt in ("id-ID-ArdiNeural", "id-ID-GadisNeural"):
-        if alt not in candidates:
-            candidates.append(alt)
-
-    for v_name in candidates:
-        try:
-            _run_edge_tts(text, v_name, rate_mod, pitch_mod, mp3_path)
-            if mp3_path.exists() and mp3_path.stat().st_size > 500:
-                return mp3_path, f"edge-tts:{voice_key}:{mood}"
-        except Exception:
-            continue
-
-    wav_path = work_dir / f"tts-{idx:02d}.wav"
-    _run_espeak_fallback(text, wav_path)
-    return wav_path, f"espeak-ng:{mood}"
