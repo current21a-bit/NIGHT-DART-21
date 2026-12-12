@@ -52,7 +52,7 @@ def fit_canvas(src_path, w, h, dst_path):
     )
 
 
-def _download_binary(url, out_path, timeout=45):
+def _download_binary(url, out_path, timeout=35):
     req = urllib.request.Request(
         url,
         headers={
@@ -62,13 +62,14 @@ def _download_binary(url, out_path, timeout=45):
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = resp.read()
-    if not data or len(data) < 2048:
+    if not data or len(data) < 3000:
         raise ValueError("Data gambar kosong atau terlalu kecil")
     out_path.write_bytes(data)
 
 
 def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
     errors = []
+
     if api_key:
         try:
             body = {
@@ -83,8 +84,9 @@ def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
                 data=json.dumps(body).encode("utf-8"),
                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             )
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=45) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
+
             for cand in data.get("candidates") or []:
                 for part in (cand.get("content") or {}).get("parts") or []:
                     inline = part.get("inlineData") or part.get("inline_data")
@@ -98,20 +100,21 @@ def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
         except Exception as err:
             errors.append(read_err(err))
 
-    encoded_prompt = urllib.parse.quote(prompt[:420])
+    encoded_prompt = urllib.parse.quote(prompt[:360])
     seed = abs(hash(prompt)) % 999999
-    poll_url = (
-        f"https://image.pollinations.ai/prompt/{encoded_prompt}"
-        f"?width={w}&height={h}&model=flux&nologo=true&seed={seed}"
-    )
-    try:
-        raw_path = out_png.with_suffix(".poll.jpg")
-        _download_binary(poll_url, raw_path, timeout=50)
-        fit_canvas(raw_path, w, h, out_png)
-        raw_path.unlink(missing_ok=True)
-        return "flux-free"
-    except Exception as err:
-        errors.append(f"Pollinations: {read_err(err)}")
+    for model_name in ("flux", "turbo"):
+        poll_url = (
+            f"https://image.pollinations.ai/prompt/{encoded_prompt}"
+            f"?width={w}&height={h}&model={model_name}&nologo=true&seed={seed}"
+        )
+        try:
+            raw_path = out_png.with_suffix(f".{model_name}.jpg")
+            _download_binary(poll_url, raw_path, timeout=35)
+            fit_canvas(raw_path, w, h, out_png)
+            raw_path.unlink(missing_ok=True)
+            return f"pollinations-{model_name}"
+        except Exception as err:
+            errors.append(f"{model_name}: {read_err(err)}")
 
     raise RuntimeError(" | ".join(errors) if errors else "Gagal membuat gambar AI")
 
@@ -132,18 +135,20 @@ def _extract_edge_voice(voice_spec):
 
 
 def _run_edge_tts(text, voice_name, rate, pitch, out_mp3):
-    subprocess.run(
-        [
-            "edge-tts",
-            "--voice", voice_name,
-            "--rate", rate,
-            "--pitch", pitch,
-            "--text", text,
-            "--write-media", str(out_mp3),
-        ],
-        check=True,
-        timeout=45,
-    )
+    cmd = [
+        "edge-tts",
+        "--voice",
+        voice_name,
+        "--rate",
+        rate,
+        "--pitch",
+        pitch,
+        "--text",
+        text,
+        "--write-media",
+        str(out_mp3),
+    ]
+    subprocess.run(cmd, check=True, timeout=45)
 
 
 def _run_espeak_fallback(text, out_wav):
@@ -158,14 +163,22 @@ def synthesize_voice(text, voice_key, voice_spec, work_dir, idx, mood="jelas"):
     rate_mod, pitch_mod = MOOD_PROSODY.get(mood, ("+0%", "+0Hz"))
     base_voice = _extract_edge_voice(voice_spec)
     mp3_path = work_dir / f"tts-{idx:02d}.mp3"
-    candidates = [v for v in (base_voice, "id-ID-ArdiNeural", "id-ID-GadisNeural") if v]
-    for v_name in dict.fromkeys(candidates):
+
+    candidates = []
+    if "Neural" in base_voice:
+        candidates.append(base_voice)
+    for alt in ("id-ID-ArdiNeural", "id-ID-GadisNeural"):
+        if alt not in candidates:
+            candidates.append(alt)
+
+    for v_name in candidates:
         try:
             _run_edge_tts(text, v_name, rate_mod, pitch_mod, mp3_path)
             if mp3_path.exists() and mp3_path.stat().st_size > 500:
                 return mp3_path, f"edge-tts:{voice_key}:{mood}"
         except Exception:
             continue
+
     wav_path = work_dir / f"tts-{idx:02d}.wav"
     _run_espeak_fallback(text, wav_path)
     return wav_path, f"espeak-ng:{mood}"
