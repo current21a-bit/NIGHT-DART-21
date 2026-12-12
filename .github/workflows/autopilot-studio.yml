@@ -1,193 +1,159 @@
-name: NIGHT DART 21 - Autopilot Studio
+name: Autopilot Studio
 
 on:
   workflow_dispatch:
     inputs:
-      video_format:
-        description: "Format produksi"
-        required: true
-        type: choice
-        options:
-          - "semua"
-          - "animatic"
-          - "episodik"
-        default: "semua"
-      episode_tag:
-        description: "Label episode (mis. EP01, EP02)"
+      topic:
+        description: "Topik utama video"
         required: false
-        type: string
-        default: "EP01"
+        default: "Kenapa lampu minimarket tetap terang tengah malam"
       preset:
-        description: "Jenis cerita (otomatis pilih latar)"
-        required: true
-        type: choice
-        options:
-          - "fakta_unik"
-          - "health_talk"
-          - "objek_berbicara"
-          - "cerita_mini"
-          - "edukasi"
-          - "komedi"
-          - "misteri_kota"
-          - "sejarah_kilat"
-          - "kuliner_nusantara"
-          - "psikologi_harian"
+        description: "Preset naskah"
+        required: false
         default: "fakta_unik"
-      visual_style:
-        description: "Tampilan visual & gaya panggung"
-        required: true
-        type: choice
-        options:
-          - "animasi_3d"
-          - "animasi_2d"
-          - "cinema_3d_depth"
-          - "anime_malam"
-          - "komik_tegas"
-          - "stopmotion_kertas"
-          - "claymation"
-          - "voxel_3d"
-          - "pixel_art"
-          - "cat_air"
-          - "wayang_siluet"
+      style:
+        description: "Gaya visual"
+        required: false
         default: "animasi_3d"
-      character_type:
-        description: "Karakter (auto ikut ide & jenis cerita)"
-        required: true
-        type: choice
-        options:
-          - "auto"
-          - "tanpa_karakter"
-          - "maskot_benda"
-          - "kurir_kota"
-          - "penjaga_toko"
-          - "dokter_santai"
-          - "pelajar_kepo"
-          - "kucing_kampung"
-          - "skeleton_lucu"
-          - "koki_gerobak"
-          - "detektif_malam"
-        default: "auto"
-      motion_style:
-        description: "Gerak kamera (saat pakai gambar AI/lokal)"
-        required: true
-        type: choice
-        options:
-          - "halus"
-          - "dinamis"
-          - "punch_zoom"
-          - "geser_sinematik"
-        default: "halus"
-      tts_voice:
-        description: "Narator (auto ikut suara bawaan karakter)"
-        required: true
-        type: choice
-        options:
-          - "auto"
-          - "ardi_santai"
-          - "ardi_cepat"
-          - "ardi_kalem"
-          - "ardi_tegas"
-          - "ardi_berat"
-          - "ardi_jahil"
-          - "gadis_santai"
-          - "gadis_ceria"
-          - "gadis_tenang"
-          - "gadis_dramatis"
-        default: "auto"
+      character:
+        description: "Karakter utama"
+        required: false
+        default: "penjaga_toko"
+      voice:
+        description: "Suara TTS"
+        required: false
+        default: "ardi_kalem"
+      aspect_ratio:
+        description: "Rasio aspek (9:16, 16:9, 1:1)"
+        required: false
+        default: "9:16"
       scene_count:
         description: "Jumlah adegan"
-        required: true
-        type: choice
-        options:
-          - "4"
-          - "6"
-          - "8"
-        default: "6"
-      topic:
-        description: "1 ide/topik saja"
-        required: true
-        type: string
-        default: "Kenapa lampu minimarket tetap terang tengah malam"
-      character_lock:
-        description: "Detail tambahan karakter/latar (opsional)"
         required: false
-        type: string
-        default: ""
-      aspect_ratio:
-        description: "Rasio video"
-        required: true
-        type: choice
-        options:
-          - "9:16"
-          - "16:9"
-        default: "9:16"
+        default: "6"
+      shots_per_scene:
+        description: "Jumlah shot per adegan"
+        required: false
+        default: "4"
+      fps:
+        description: "Frame rate"
+        required: false
+        default: "24"
+      episode_tag:
+        description: "Tag episode"
+        required: false
+        default: "EP01"
+      video_format:
+        description: "Format video"
+        required: false
+        default: "semua"
+      motion_style:
+        description: "Gaya gerak kamera"
+        required: false
+        default: "halus"
       use_ai_images:
-        description: "Coba gambar via API key (fallback karakter animasi)"
-        required: true
-        type: choice
-        options:
-          - "true"
-          - "false"
+        description: "Gunakan gambar AI (true/false)"
+        required: false
         default: "true"
+      text_model:
+        description: "Model Gemini untuk naskah"
+        required: false
+        default: "gemini-2.5-flash"
+      image_model:
+        description: "Model Gemini untuk gambar"
+        required: false
+        default: "gemini-2.5-flash-image"
 
 permissions:
   contents: read
 
-concurrency:
-  group: night-dart-autopilot-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  autopilot:
+  render-video:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
-      - name: Install local tools
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install system dependencies (FFmpeg, espeak-ng, fonts)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg python3-pil python3-pip fonts-dejavu-core espeak-ng zip unzip
-          python3 -m pip install --break-system-packages --no-cache-dir edge-tts playwright
-          python3 -m playwright install --with-deps chromium
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            espeak-ng \
+            fonts-dejavu-core
 
-      - name: Syntax check scripts
-        run: python3 -m py_compile scripts/autopilot_config.py scripts/autopilot_media.py scripts/autopilot_assets.py scripts/autopilot_stage.py scripts/autopilot_render.py scripts/autopilot.py
+      - name: Install Python dependencies
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          fi
+          pip install --upgrade edge-tts
+
+      - name: Prepare output directory
+        run: |
+          set -euo pipefail
+          mkdir -p output/autopilot
 
       - name: Run autopilot script
         env:
-          PYTHONPATH: scripts
-          VIDEO_FORMAT: ${{ inputs.video_format }}
-          EPISODE_TAG: ${{ inputs.episode_tag }}
-          PRESET: ${{ inputs.preset }}
-          VISUAL_STYLE: ${{ inputs.visual_style }}
-          CHARACTER_TYPE: ${{ inputs.character_type }}
-          MOTION_STYLE: ${{ inputs.motion_style }}
-          TTS_VOICE: ${{ inputs.tts_voice }}
-          SCENE_COUNT: ${{ inputs.scene_count }}
-          TOPIC: ${{ inputs.topic }}
-          CHAR_LOCK: ${{ inputs.character_lock }}
-          RATIO: ${{ inputs.aspect_ratio }}
-          USE_AI_IMAGES: ${{ inputs.use_ai_images }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python3 scripts/autopilot.py
+          GEMINI_API_KEY1: ${{ secrets.GEMINI_API_KEY1 }}
+          GEMINI_API_KEY2: ${{ secrets.GEMINI_API_KEY2 }}
+          GEMINI_API_KEY3: ${{ secrets.GEMINI_API_KEY3 }}
+          GEMINI_API_KEY4: ${{ secrets.GEMINI_API_KEY4 }}
+          GEMINI_API_KEY5: ${{ secrets.GEMINI_API_KEY5 }}
+        run: |
+          set -euo pipefail
+          python3 scripts/autopilot.py \
+            --topic "${{ github.event.inputs.topic || 'Kenapa lampu minimarket tetap terang tengah malam' }}" \
+            --preset "${{ github.event.inputs.preset || 'fakta_unik' }}" \
+            --style "${{ github.event.inputs.style || 'animasi_3d' }}" \
+            --character "${{ github.event.inputs.character || 'penjaga_toko' }}" \
+            --voice "${{ github.event.inputs.voice || 'ardi_kalem' }}" \
+            --aspect-ratio "${{ github.event.inputs.aspect_ratio || '9:16' }}" \
+            --scene-count "${{ github.event.inputs.scene_count || '6' }}" \
+            --shots-per_scene "${{ github.event.inputs.shots_per_scene || '4' }}" \
+            --fps "${{ github.event.inputs.fps || '24' }}" \
+            --episode-tag "${{ github.event.inputs.episode_tag || 'EP01' }}" \
+            --video-format "${{ github.event.inputs.video_format || 'semua' }}" \
+            --motion-style "${{ github.event.inputs.motion_style || 'halus' }}" \
+            --use-ai-images "${{ github.event.inputs.use_ai_images || 'true' }}" \
+            --text-model "${{ github.event.inputs.text_model || 'gemini-2.5-flash' }}" \
+            --image-model "${{ github.event.inputs.image_model || 'gemini-2.5-flash-image' }}" \
+            --out-dir "output/autopilot"
 
-      - name: Pack artifact bundle
-        if: success()
+      - name: Verify generated artifacts
         run: |
           set -euo pipefail
           cd output/autopilot
-          zip -r autopilot-bundle.zip final.mp4 voice.wav subtitles.srt storyboard.json prompts.txt publish-pack.txt contact-sheet.jpg visual-qc-report.json $( [ -d i2v-kit ] && echo i2v-kit )
-          unzip -tqq autopilot-bundle.zip
-          ls -lh autopilot-bundle.zip
+          ls -lh
+          test -s final.mp4
+          test -s visual-qc-report.json
+          cat visual-qc-report.json
 
-      - name: Upload autopilot bundle
-        if: success()
-        uses: actions/upload-artifact@v5
+      - name: Upload video and QC artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: night-dart-autopilot
-          path: output/autopilot/autopilot-bundle.zip
-          retention-days: 14
-          if-no-files-found: error
+          name: autopilot-studio-${{ github.run_id }}
+          path: |
+            output/autopilot/final.mp4
+            output/autopilot/visual-qc-report.json
+            output/autopilot/storyboard.json
+            output/autopilot/subtitles.srt
+            output/autopilot/publish-pack.txt
+            output/autopilot/prompts.txt
+            output/autopilot/contact-sheet.png
+            output/autopilot/i2v-prompts.txt
+          if-no-files-found: ignore
