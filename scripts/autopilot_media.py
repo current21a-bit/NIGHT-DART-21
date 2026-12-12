@@ -41,6 +41,17 @@ def escape_sub_path(path):
     return s.replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
 
 
+def fit_canvas(src_path, w, h, dst_path):
+    vf = (
+        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+        f"crop={w}:{h},setsar=1,format=rgba"
+    )
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(src_path), "-vf", vf, str(dst_path)],
+        check=True,
+    )
+
+
 def _download_binary(url, out_path, timeout=45):
     req = urllib.request.Request(
         url,
@@ -54,17 +65,6 @@ def _download_binary(url, out_path, timeout=45):
     if not data or len(data) < 2048:
         raise ValueError("Data gambar kosong atau terlalu kecil")
     out_path.write_bytes(data)
-
-
-def _normalize_image(src_path, w, h, dst_path):
-    vf = (
-        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
-        f"crop={w}:{h},setsar=1,format=rgba"
-    )
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(src_path), "-vf", vf, str(dst_path)],
-        check=True,
-    )
 
 
 def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
@@ -93,7 +93,7 @@ def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
                     if inline and inline.get("data"):
                         raw_path = out_png.with_suffix(".raw.img")
                         raw_path.write_bytes(base64.b64decode(inline["data"]))
-                        _normalize_image(raw_path, w, h, out_png)
+                        fit_canvas(raw_path, w, h, out_png)
                         raw_path.unlink(missing_ok=True)
                         return "gemini-image"
             errors.append("Gemini Image tidak mengembalikan data gambar")
@@ -109,7 +109,7 @@ def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
     try:
         raw_path = out_png.with_suffix(".poll.jpg")
         _download_binary(poll_url, raw_path, timeout=50)
-        _normalize_image(raw_path, w, h, out_png)
+        fit_canvas(raw_path, w, h, out_png)
         raw_path.unlink(missing_ok=True)
         return "flux-free"
     except Exception as err:
