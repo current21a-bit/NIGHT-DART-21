@@ -322,8 +322,8 @@ def burn_subtitles(in_mp4, srt_path, out_mp4, w=720, h=1280):
         return out_p
 
     escaped = escape_sub_path(srt_p)
-    font_size = 18 if h >= w else 16
-    margin_v = int(h * 0.14)
+    font_size = 11 if h >= w else 10
+    margin_v = int(h * 0.12)
     style = (
         f"FontName=DejaVu Sans,FontSize={font_size},PrimaryColour=&H00FFFFFF,"
         f"OutlineColour=&H00090D16,BackColour=&H80000000,BorderStyle=1,"
