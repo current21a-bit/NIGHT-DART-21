@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import urllib.request
 from pathlib import Path
 
 from autopilot_assets import (
@@ -84,8 +85,6 @@ def _read_err(err):
 
 
 def _call_gemini_text_single_key(model_name, prompt, api_key):
-    import urllib.request
-
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
@@ -308,7 +307,7 @@ def main():
     parser.add_argument("--use-ai-images", default="true")
     parser.add_argument("--text-model", default=DEFAULT_TEXT_MODEL)
     parser.add_argument("--image-model", default=DEFAULT_IMAGE_MODEL)
-    parser.add_argument("--out-dir", default="output")
+    parser.add_argument("--out-dir", default="output/autopilot")
     parser.add_argument("--list-catalog", action="store_true")
     args = parser.parse_args()
 
