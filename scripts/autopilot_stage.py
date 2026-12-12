@@ -44,52 +44,65 @@ STYLE_MODES = {
     "wayang_siluet": ("silhouette", 2, 1.0),
 }
 
+
 def _envelope(wav_path, frames, fps):
     with wave.open(str(wav_path), "rb") as wf:
         raw, rate = wf.readframes(wf.getnframes()), wf.getframerate()
     step = max(1, int(rate / fps))
     vals, prev = [], 0.0
     for f in range(frames):
-        chunk = raw[f * step * 2:(f + 1) * step * 2]
-        samples = [int.from_bytes(chunk[j:j + 2], "little", signed=True) for j in range(0, len(chunk) - 1, 2)]
-        cur = min(1.0, (sum(abs(s) for s in samples) / max(1, len(samples))) / 6000.0) if samples else 0.0
+        chunk = raw[f * step * 2 : (f + 1) * step * 2]
+        samples = [
+            int.from_bytes(chunk[j : j + 2], "little", signed=True)
+            for j in range(0, len(chunk) - 1, 2)
+        ]
+        cur = (
+            min(1.0, (sum(abs(s) for s in samples) / max(1, len(samples))) / 6000.0)
+            if samples
+            else 0.0
+        )
         prev = prev * 0.45 + cur * 0.55
         vals.append(prev)
     return vals
 
+
 def _b64(path):
     return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
-def _props_svg(kind, accent):
+
+def _props_svg(kind, accent, vw=720, vh=1280):
+    sx = vw / 720.0
+    sy = vh / 1280.0
     if kind == "chiller":
         return (
-            f'<rect x="52" y="170" width="616" height="710" rx="28" fill="#0f172a" stroke="{accent}" stroke-opacity="0.45" stroke-width="4"/>'
-            '<rect x="86" y="210" width="262" height="630" rx="16" fill="#1e293b" fill-opacity="0.85"/>'
-            '<rect x="372" y="210" width="262" height="630" rx="16" fill="#1e293b" fill-opacity="0.85"/>'
-            '<line x1="86" y1="390" x2="634" y2="390" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="6"/>'
-            '<line x1="86" y1="570" x2="634" y2="570" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="6"/>'
-            f'<rect x="115" y="305" width="52" height="82" rx="10" fill="{accent}" fill-opacity="0.75"/>'
-            '<rect x="182" y="320" width="48" height="67" rx="10" fill="#e2e8f0" fill-opacity="0.8"/>'
+            f'<rect x="{52*sx:.1f}" y="{170*sy:.1f}" width="{616*sx:.1f}" height="{710*sy:.1f}" rx="28" fill="#0f172a" stroke="{accent}" stroke-opacity="0.45" stroke-width="4"/>'
+            f'<rect x="{86*sx:.1f}" y="{210*sy:.1f}" width="{262*sx:.1f}" height="{630*sy:.1f}" rx="16" fill="#1e293b" fill-opacity="0.85"/>'
+            f'<rect x="{372*sx:.1f}" y="{210*sy:.1f}" width="{262*sx:.1f}" height="{630*sy:.1f}" rx="16" fill="#1e293b" fill-opacity="0.85"/>'
+            f'<line x1="{86*sx:.1f}" y1="{390*sy:.1f}" x2="{634*sx:.1f}" y2="{390*sy:.1f}" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="6"/>'
+            f'<line x1="{86*sx:.1f}" y1="{570*sy:.1f}" x2="{634*sx:.1f}" y2="{570*sy:.1f}" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="6"/>'
+            f'<rect x="{115*sx:.1f}" y="{305*sy:.1f}" width="{52*sx:.1f}" height="{82*sy:.1f}" rx="10" fill="{accent}" fill-opacity="0.75"/>'
+            f'<rect x="{182*sx:.1f}" y="{320*sy:.1f}" width="{48*sx:.1f}" height="{67*sy:.1f}" rx="10" fill="#e2e8f0" fill-opacity="0.8"/>'
         )
     if kind == "desk":
         return (
-            f'<ellipse cx="540" cy="280" rx="160" ry="120" fill="{accent}" fill-opacity="0.22"/>'
-            '<rect x="40" y="840" width="640" height="240" rx="22" fill="#1e1b18"/>'
-            f'<rect x="470" y="690" width="130" height="150" rx="14" fill="#334155" stroke="{accent}" stroke-width="3"/>'
+            f'<ellipse cx="{540*sx:.1f}" cy="{280*sy:.1f}" rx="{160*sx:.1f}" ry="{120*sy:.1f}" fill="{accent}" fill-opacity="0.22"/>'
+            f'<rect x="{40*sx:.1f}" y="{840*sy:.1f}" width="{640*sx:.1f}" height="{240*sy:.1f}" rx="22" fill="#1e1b18"/>'
+            f'<rect x="{470*sx:.1f}" y="{690*sy:.1f}" width="{130*sx:.1f}" height="{150*sy:.1f}" rx="14" fill="#334155" stroke="{accent}" stroke-width="3"/>'
         )
     if kind == "cart":
         return (
-            f'<rect x="70" y="220" width="580" height="88" rx="18" fill="{accent}" fill-opacity="0.82"/>'
-            '<rect x="95" y="308" width="16" height="580" fill="#475569"/>'
-            '<rect x="609" y="308" width="16" height="580" fill="#475569"/>'
-            '<rect x="60" y="830" width="600" height="220" rx="20" fill="#292524"/>'
+            f'<rect x="{70*sx:.1f}" y="{220*sy:.1f}" width="{580*sx:.1f}" height="{88*sy:.1f}" rx="18" fill="{accent}" fill-opacity="0.82"/>'
+            f'<rect x="{95*sx:.1f}" y="{308*sy:.1f}" width="{16*sx:.1f}" height="{580*sy:.1f}" fill="#475569"/>'
+            f'<rect x="{609*sx:.1f}" y="{308*sy:.1f}" width="{16*sx:.1f}" height="{580*sy:.1f}" fill="#475569"/>'
+            f'<rect x="{60*sx:.1f}" y="{830*sy:.1f}" width="{600*sx:.1f}" height="{220*sy:.1f}" rx="20" fill="#292524"/>'
         )
     return (
-        f'<circle cx="150" cy="260" r="95" fill="{accent}" fill-opacity="0.20"/>'
-        f'<circle cx="575" cy="340" r="120" fill="{accent}" fill-opacity="0.16"/>'
-        '<rect x="48" y="420" width="175" height="470" rx="14" fill="#0f172a" fill-opacity="0.82"/>'
-        '<rect x="495" y="370" width="180" height="520" rx="14" fill="#0f172a" fill-opacity="0.82"/>'
+        f'<circle cx="{150*sx:.1f}" cy="{260*sy:.1f}" r="{95*min(sx,sy):.1f}" fill="{accent}" fill-opacity="0.20"/>'
+        f'<circle cx="{575*sx:.1f}" cy="{340*sy:.1f}" r="{120*min(sx,sy):.1f}" fill="{accent}" fill-opacity="0.16"/>'
+        f'<rect x="{48*sx:.1f}" y="{420*sy:.1f}" width="{175*sx:.1f}" height="{470*sy:.1f}" rx="14" fill="#0f172a" fill-opacity="0.82"/>'
+        f'<rect x="{495*sx:.1f}" y="{370*sy:.1f}" width="{180*sx:.1f}" height="{520*sy:.1f}" rx="14" fill="#0f172a" fill-opacity="0.82"/>'
     )
+
 
 def _actor_svg(char_key, accent, amp, blink, t):
     main, sub = FUR.get(char_key, ("#38bdf8", "#bae6fd"))
@@ -128,6 +141,7 @@ def _actor_svg(char_key, accent, amp, blink, t):
       <rect x="-26" y="24" width="52" height="{mouth_h}" rx="12" fill="#1e101c"/>
     </svg>"""
 
+
 def _shot_transform(shot, idx):
     s = str(shot).lower()
     if "extreme" in s:
@@ -139,6 +153,7 @@ def _shot_transform(shot, idx):
     if "wide" in s:
         return 0.94, 8 if idx % 2 else -8, -2
     return 1.05, 5 if idx % 2 else -5, 0
+
 
 def render_actor_clip(preset_key, style_key, char_key, idx, dur, w, h, fps, wav_path, out_mp4, shot="medium"):
     from playwright.sync_api import sync_playwright
@@ -158,13 +173,14 @@ def render_actor_clip(preset_key, style_key, char_key, idx, dur, w, h, fps, wav_
     rig = find_character_rig(char_key)
     rig_b64 = {k: _b64(v) for k, v in rig.items()} if rig else None
     scale, tx, ty = _shot_transform(shot, idx)
+    actor_w = int(min(w, h) * 0.56)
 
     html = f"""<!doctype html><html><body style="margin:0;overflow:hidden;background:{top_c}">
     <div id="cam" style="position:relative;width:{w}px;height:{h}px;transform-origin:50% 42%;{fx}
       background:radial-gradient(circle at 50% 28%, {bot_c}, {top_c} 70%, #070b14)">
-      <svg viewBox="0 0 720 1280" style="position:absolute;inset:0;width:100%;height:100%">{_props_svg(prop_kind, accent)}</svg>
+      <svg viewBox="0 0 {w} {h}" style="position:absolute;inset:0;width:100%;height:100%">{_props_svg(prop_kind, accent, w, h)}</svg>
       <div style="position:absolute;left:0;right:0;bottom:0;height:28%;background:linear-gradient(180deg,#0b1120,#050811);border-top:3px solid {accent}66"></div>
-      <div id="actor" style="position:absolute;left:50%;top:43%;transform:translate(-50%,-50%);{actor_fx}"></div>
+      <div id="actor" style="position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);{actor_fx}"></div>
       <div style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle,transparent 52%,rgba(2,6,14,.62) 100%)"></div>
     </div></body></html>"""
 
@@ -180,14 +196,14 @@ def render_actor_clip(preset_key, style_key, char_key, idx, dur, w, h, fps, wav_
             page.set_content(html)
             for f in range(frames):
                 sf = (f // step_hold) * step_hold
-                t, amp = sf / fps, levels[sf]
+                t, amp = sf / fps, levels[min(sf, len(levels) - 1)]
                 blink = (sf % 72) in (0, 1, 2)
                 bob = round(math.sin(t * 3.6) * 8 - amp * 10, 1)
                 tilt = round(math.sin(t * 2.1 + idx) * 2.2, 2)
                 drift = round((t / max(0.1, dur) - 0.5) * 4.0 * drift_mult, 2)
                 if rig_b64:
                     src = rig_b64["blink"] if blink else (rig_b64["talk"] if amp > 0.16 else rig_b64["idle"])
-                    body_html = f'<img src="{src}" style="width:{int(w * 0.62)}px;filter:drop-shadow(0 24px 28px rgba(0,0,0,.55))"/>'
+                    body_html = f'<img src="{src}" style="width:{actor_w}px;filter:drop-shadow(0 24px 28px rgba(0,0,0,.55))"/>'
                 else:
                     body_html = _actor_svg(char_key, accent, amp, blink, t)
                 page.evaluate(
@@ -196,13 +212,13 @@ def render_actor_clip(preset_key, style_key, char_key, idx, dur, w, h, fps, wav_
                       const a = document.getElementById('actor');
                       a.innerHTML = html;
                       a.style.transform = `translate(-50%, calc(-50% + ${bob}px)) rotate(${tilt}deg)`;
-}""",
-[body_html, tx + drift, ty, scale, bob, tilt],
-)
-proc.stdin.write(page.screenshot(type="png"))
-browser.close()
-finally:
-if proc.stdin:
-proc.stdin.close()
-if proc.wait() != 0:
-raise RuntimeError("Render panggung Chromium gagal")
+                    }""",
+                    [body_html, tx + drift, ty, scale, bob, tilt],
+                )
+                proc.stdin.write(page.screenshot(type="png"))
+            browser.close()
+    finally:
+        if proc.stdin:
+            proc.stdin.close()
+        if proc.wait() != 0:
+            raise RuntimeError("Render panggung Chromium gagal")
