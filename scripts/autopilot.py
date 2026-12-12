@@ -43,11 +43,16 @@ from autopilot_render import (
 )
 from autopilot_stage import render_actor_clip
 
+TEXT_MODEL_FALLBACKS = [
+    DEFAULT_TEXT_MODEL,
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+]
+
 
 def _clean_model_name(raw_name, fallback):
     cleaned = str(raw_name or "").strip().strip('"').strip("'")
-    cleaned = re.sub(r"^\[+", "", cleaned).strip() 
-    cleaned = re.sub(r"\]+$", "", cleaned).strip()
+    cleaned = re.sub(r"^\[+", "", cleaned).strip() cleaned = re.sub(r"\]+$", "", cleaned).strip()
     if cleaned.startswith("models/"):
         cleaned = cleaned[len("models/") :].strip()
     if not cleaned:
@@ -55,6 +60,16 @@ def _clean_model_name(raw_name, fallback):
     if cleaned == "gemini-2.5-flash" and fallback == DEFAULT_TEXT_MODEL:
         return DEFAULT_TEXT_MODEL
     return cleaned
+
+
+def _candidate_text_models(requested_model):
+    primary = _clean_model_name(requested_model, DEFAULT_TEXT_MODEL)
+    ordered = []
+    for m in [primary] + TEXT_MODEL_FALLBACKS:
+        cm = _clean_model_name(m, DEFAULT_TEXT_MODEL)
+        if cm and cm not in ordered:
+            ordered.append(cm)
+    return ordered
 
 
 def _collect_gemini_keys():
@@ -138,40 +153,47 @@ def _extract_json_block(text):
     return json.loads(cleaned)
 
 
-def _fallback_scenes(topic, preset_key, style_key, char_key, scene_count, shots_per_scene):
+def _dynamic_topic_scenes(topic, preset_key, style_key, char_key, scene_count, shots_per_scene):
     style_hint = STYLES.get(style_key, {}).get("prompt", "stylized 3D miniature diorama, warm rim light")
     char_hint = f"consistent character design for '{char_key}', expressive face, natural posture"
-    base_templates = [
-        ("hook", "Pernah nggak pas tengah malam jalanan udah sepi banget, tapi lampu minimarket tetap terang benderang seolah nggak pernah tidur?"),
-        ("penasaran", "Banyak yang kira itu cuma soal dagangan biar kelihatan dari jauh. Padahal ada alasan psikologis dan keamanan yang jauh lebih dalam."),
-        ("jelas", "Kontras antara jalanan gelap dan cahaya hangat bikin otak manusia otomatis merasa lebih aman dan punya titik acuan arah."),
-        ("hangat", "Buat pekerja shift malam atau driver yang lagi istirahat sebentar, cahaya itu sering terasa seperti pos singgah yang menenangkan."),
-        ("tegang", "Dari sisi keamanan lingkungan, area yang terang konsisten jauh lebih sulit dijadikan titik gelap yang rawan."),
-        ("jelas", "Jadi lampu malam itu bukan sekadar penerangan biasa, tapi bagian dari ritme kota yang tetap hidup saat yang lain terlelap."),
+    clean_topic = re.sub(r"\s+", " ", str(topic or "fenomena menarik sehari-hari")).strip()
+    topic_low = clean_topic.lower()
+
+    beats = [
+        ("hook", f"Pernah nggak sih kamu mikir soal {topic_low} yang kelihatannya sepele, tapi ternyata punya cerita menarik?"),
+        ("penasaran", f"Banyak orang mengira {topic_low} cuma kebetulan biasa, padahal ada alasan di baliknya yang jarang disadari."),
+        ("jelas", f"Kalau diperhatikan lebih dekat, {topic_low} bekerja dari detail kecil yang memengaruhi suasana dan cara kita meresponsnya."),
+        ("hangat", f"Dalam keseharian, nuansa dari {topic_low} sering bikin momen terasa lebih dekat dan gampang dirasakan."),
+        ("tegang", f"Di sisi lain, kalau {topic_low} nggak pas atau diabaikan, efeknya bisa langsung terasa pada kenyamanan atau alur sekitar."),
+        ("jelas", f"Jadi memahami {topic_low} bikin kita bisa melihat hal di sekitar dengan sudut pandang yang lebih utuh."),
     ]
-    moods_cycle = list(MOOD_SHOTS.keys())
+
+    camera_angles = [
+        "wide establishing shot, atmospheric lighting, soft depth",
+        "medium narrative shot, natural framing, warm highlights",
+        "close-up detail shot, rich surface texture, shallow depth of field",
+        "cinematic angle shot, moody lighting, balanced composition",
+    ]
+
     scenes = []
     for i in range(scene_count):
-        default_mood, default_vo = base_templates[i % len(base_templates)]
-        mood = default_mood if moods_cycle else "jelas"
-        vo = default_vo if i < len(base_templates) else f"Poin ke-{i + 1} tentang {topic}: detail kecil di sekitar kita sering punya fungsi nyata yang jarang disadari."
+        mood, vo_text = beats[i % len(beats)]
+        if i >= len(beats):
+            vo_text = f"Poin ke-{i + 1} tentang {topic_low}: setiap bagian punya peran sendiri dalam membentuk gambaran besarnya."
+
+        scene_focus = f"{clean_topic}, part {i + 1} of {scene_count}, {mood} atmosphere"
         base_vis = (
-            f"{style_hint}, {char_hint}, story '{topic}' ({preset_key}), "
-            f"scene {i + 1} visual atmosphere, no text, no watermark"
+            f"{style_hint}, {char_hint}, {scene_focus}, "
+            f"context '{preset_key}', no text, no watermark"
         )
-        shot_roles = [
-            "wide establishing shot, atmospheric lighting",
-            "medium narrative action shot, dynamic angle",
-            "dramatic close-up detail shot, rich texture",
-            "cinematic atmospheric angle shot, depth and mood",
-        ]
         sub_vis = []
         for s_i in range(shots_per_scene):
-            role = shot_roles[s_i % len(shot_roles)]
-            sub_vis.append(f"{base_vis}, {role}, shot {s_i + 1} of {shots_per_scene}")
+            ang = camera_angles[(i + s_i) % len(camera_angles)]
+            sub_vis.append(f"{base_vis}, {ang}, shot {s_i + 1} of {shots_per_scene}")
+
         scenes.append(
             {
-                "vo": vo,
+                "vo": vo_text,
                 "visual": base_vis,
                 "sub_visuals": sub_vis,
                 "shot": "medium",
@@ -181,9 +203,12 @@ def _fallback_scenes(topic, preset_key, style_key, char_key, scene_count, shots_
     return scenes
 
 
+def _fallback_scenes(topic, preset_key, style_key, char_key, scene_count, shots_per_scene):
+    return _dynamic_topic_scenes(topic, preset_key, style_key, char_key, scene_count, shots_per_scene)
+
+
 def generate_storyboard(topic, preset_key, style_key, char_key, scene_count, shots_per_scene, text_model, api_key):
     keys = _split_keys(api_key)
-    clean_model = _clean_model_name(text_model, DEFAULT_TEXT_MODEL)
     style_hint = STYLES.get(style_key, {}).get("prompt", "stylized 3D miniature diorama, warm rim light")
     char_hint = f"consistent character design for '{char_key}', expressive face, natural posture"
 
@@ -198,60 +223,62 @@ def generate_storyboard(topic, preset_key, style_key, char_key, scene_count, sho
         f"Setiap 'visual' dan 'sub_visuals' harus menyertakan '{style_hint}', '{char_hint}', dan 'no text, no watermark'."
     )
 
-    last_err = None
-    for k_idx, k_val in enumerate(keys):
-        try:
-            raw_txt = _call_gemini_text_single_key(clean_model, prompt, k_val)
-            parsed = _extract_json_block(raw_txt)
-            raw_scenes = parsed.get("scenes") or []
-            if not raw_scenes:
-                raise ValueError("Daftar scenes kosong")
+    errors = []
+    for m_name in _candidate_text_models(text_model):
+        for k_idx, k_val in enumerate(keys):
+            try:
+                raw_txt = _call_gemini_text_single_key(m_name, prompt, k_val)
+                parsed = _extract_json_block(raw_txt)
+                raw_scenes = parsed.get("scenes") or []
+                if not raw_scenes:
+                    raise ValueError("Daftar scenes kosong")
 
-            scenes = []
-            for i in range(scene_count):
-                sc = raw_scenes[i % len(raw_scenes)]
-                vo = str(sc.get("vo") or "").strip()
-                if not vo:
-                    raise ValueError(f"VO kosong pada adegan {i + 1}")
-                mood = str(sc.get("mood") or "jelas").strip().lower()
-                if mood not in MOOD_SHOTS:
-                    mood = "jelas"
-                shot = str(sc.get("shot") or "medium").strip().lower()
-                if shot not in ("wide", "medium", "close"):
-                    shot = "medium"
-                vis = str(sc.get("visual") or "").strip()
-                if not vis:
-                    vis = f"{style_hint}, {char_hint}, scene {i + 1} for '{topic}', no text, no watermark"
-                if "no text" not in vis.lower():
-                    vis = f"{vis}, no text, no watermark"
+                scenes = []
+                for i in range(scene_count):
+                    sc = raw_scenes[i % len(raw_scenes)]
+                    vo = str(sc.get("vo") or "").strip()
+                    if not vo:
+                        raise ValueError(f"VO kosong pada adegan {i + 1}")
+                    mood = str(sc.get("mood") or "jelas").strip().lower()
+                    if mood not in MOOD_SHOTS:
+                        mood = "jelas"
+                    shot = str(sc.get("shot") or "medium").strip().lower()
+                    if shot not in ("wide", "medium", "close"):
+                        shot = "medium"
+                    vis = str(sc.get("visual") or "").strip()
+                    if not vis:
+                        vis = f"{style_hint}, {char_hint}, {topic}, scene {i + 1}, no text, no watermark"
+                    if "no text" not in vis.lower():
+                        vis = f"{vis}, no text, no watermark"
 
-                sub_vis = sc.get("sub_visuals")
-                if not isinstance(sub_vis, list) or len(sub_vis) < shots_per_scene:
-                    sub_vis = [
-                        f"{vis}, shot {s_i + 1} of {shots_per_scene}, dynamic framing, no text, no watermark"
-                        for s_i in range(shots_per_scene)
-                    ]
-                else:
-                    sub_vis = [
-                        (str(item).strip() if "no text" in str(item).lower() else f"{str(item).strip()}, no text, no watermark")
-                        for item in sub_vis[:shots_per_scene]
-                    ]
+                    sub_vis = sc.get("sub_visuals")
+                    if not isinstance(sub_vis, list) or len(sub_vis) < shots_per_scene:
+                        sub_vis = [
+                            f"{vis}, shot {s_i + 1} of {shots_per_scene}, dynamic framing, no text, no watermark"
+                            for s_i in range(shots_per_scene)
+                        ]
+                    else:
+                        sub_vis = [
+                            (str(item).strip() if "no text" in str(item).lower() else f"{str(item).strip()}, no text, no watermark")
+                            for item in sub_vis[:shots_per_scene]
+                        ]
 
-                scenes.append(
-                    {
-                        "vo": vo,
-                        "visual": vis,
-                        "sub_visuals": sub_vis,
-                        "shot": shot,
-                        "mood": mood,
-                    }
-                )
-            return scenes, f"{clean_model}#k{k_idx + 1}", None
-        except Exception as err:
-            last_err = f"k{k_idx + 1}: {_read_err(err)}"
+                    scenes.append(
+                        {
+                            "vo": vo,
+                            "visual": vis,
+                            "sub_visuals": sub_vis,
+                            "shot": shot,
+                            "mood": mood,
+                        }
+                    )
+                return scenes, f"{m_name}#k{k_idx + 1}", None
+            except Exception as err:
+                errors.append(f"{m_name}#k{k_idx + 1}: {_read_err(err)}")
 
-    fallback = _fallback_scenes(topic, preset_key, style_key, char_key, scene_count, shots_per_scene)
-    return fallback, "fallback-template", last_err
+    fallback = _dynamic_topic_scenes(topic, preset_key, style_key, char_key, scene_count, shots_per_scene)
+    last_err = " | ".join(errors[-3:]) if errors else None
+    return fallback, "dynamic-topic-engine", last_err
 
 
 def _write_publish_pack(out_dir, topic, episode_tag, video_format, preset_key, style_key, char_key, scenes):
@@ -305,7 +332,7 @@ def main():
     parser = argparse.ArgumentParser(description="NIGHT DART 21 Autopilot Engine")
     parser.add_argument(
         "--topic",
-        default="Kenapa lampu minimarket tetap terang tengah malam",
+        default="Kenapa lampu angkringan remang remang",
         help="Topik utama video",
     )
     parser.add_argument("--preset", default="fakta_unik")
