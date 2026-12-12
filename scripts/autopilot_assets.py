@@ -3,6 +3,7 @@ import shutil
 import struct
 import subprocess
 import wave
+import zlib
 from pathlib import Path
 
 
@@ -79,6 +80,43 @@ def ensure_music_bed(work_dir, duration_sec=75.0, sample_rate=22050):
             wf.writeframes(frames)
 
     return out_wav
+
+
+def mix_bgm(voice_wav, bgm_wav, out_wav, dur=None, bgm_volume=0.12):
+    voice_p = Path(voice_wav)
+    out_p = Path(out_wav)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+
+    if not bgm_wav or not Path(bgm_wav).exists():
+        shutil.copyfile(voice_p, out_p)
+        return out_p
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        str(voice_p),
+        "-stream_loop",
+        "-1",
+        "-i",
+        str(bgm_wav),
+        "-filter_complex",
+        f"[1:a]volume={bgm_volume}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+        "-map",
+        "[aout]",
+    ]
+    if dur and float(dur) > 0:
+        cmd.extend(["-t", str(float(dur))])
+    cmd.extend(["-ar", "44100", "-ac", "2", str(out_p)])
+
+    try:
+        subprocess.run(cmd, check=True)
+        return out_p
+    except Exception:
+        shutil.copyfile(voice_p, out_p)
+        return out_p
 
 
 def write_contact_sheet(video_path, out_png, cols=3, rows=2):
