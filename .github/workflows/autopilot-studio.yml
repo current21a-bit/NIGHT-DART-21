@@ -38,12 +38,18 @@ on:
         required: true
         type: choice
         options:
-          - "diorama_3d"
-          - "pixar_clean"
+          - "animasi_3d"
+          - "animasi_2d"
+          - "cinema_3d_depth"
           - "anime_malam"
-          - "dokumenter_hangat"
           - "komik_tegas"
-        default: "diorama_3d"
+          - "stopmotion_kertas"
+          - "claymation"
+          - "voxel_3d"
+          - "pixel_art"
+          - "cat_air"
+          - "wayang_siluet"
+        default: "animasi_3d"
       character_type:
         description: "Karakter (auto ikut ide & jenis cerita)"
         required: true
@@ -144,13 +150,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg python3-pil python3-pip fonts-dejavu-core espeak-ng zip unzip
-          python3 -m pip install --break-system-packages --no-cache-dir edge-tts
+          python3 -m pip install --break-system-packages --no-cache-dir edge-tts playwright
+          python3 -m playwright install --with-deps chromium
 
       - name: Syntax check scripts
         run: python3 -m py_compile scripts/autopilot_config.py scripts/autopilot_media.py scripts/autopilot_assets.py scripts/autopilot_stage.py scripts/autopilot_render.py scripts/autopilot.py
 
       - name: Run autopilot script
         env:
+          PYTHONPATH: scripts
           VIDEO_FORMAT: ${{ inputs.video_format }}
           EPISODE_TAG: ${{ inputs.episode_tag }}
           PRESET: ${{ inputs.preset }}
