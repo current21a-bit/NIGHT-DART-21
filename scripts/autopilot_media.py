@@ -69,7 +69,6 @@ def _download_binary(url, out_path, timeout=45):
 
 def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
     errors = []
-
     if api_key:
         try:
             body = {
@@ -86,7 +85,6 @@ def generate_ai_image(endpoint_url, prompt, ratio, api_key, w, h, out_png):
             )
             with urllib.request.urlopen(req, timeout=60) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-
             for cand in data.get("candidates") or []:
                 for part in (cand.get("content") or {}).get("parts") or []:
                     inline = part.get("inlineData") or part.get("inline_data")
@@ -136,16 +134,19 @@ def _extract_edge_voice(voice_spec):
 def _run_edge_tts(text, voice_name, rate, pitch, out_mp3):
     cmd = [
         "edge-tts",
-        "--voice", voice_name,
-        "--rate", rate,
-        "--pitch", pitch,
-        "--text", text,
-        "--write-media", str(out_mp3),
+        "--voice",
+        voice_name,
+        "--rate",
+        rate,
+        "--pitch",
+        pitch,
+        "--text",
+        text,
+        "--write-media",
+        str(out_mp3),
     ]
-    subprocess.run(cmd, check=True, timeout=45)
-
-
-def _run_espeak_fallback(text, out_wav):
+    subprocess.run
+    def _run_espeak_fallback(text, out_wav):
     subprocess.run(
         ["espeak-ng", "-v", "id", "-s", "165", "-w", str(out_wav), text],
         check=True,
@@ -157,7 +158,6 @@ def synthesize_voice(text, voice_key, voice_spec, work_dir, idx, mood="jelas"):
     rate_mod, pitch_mod = MOOD_PROSODY.get(mood, ("+0%", "+0Hz"))
     base_voice = _extract_edge_voice(voice_spec)
     mp3_path = work_dir / f"tts-{idx:02d}.mp3"
-
     candidates = []
     if "Neural" in base_voice:
         candidates.append(base_voice)
@@ -170,4 +170,9 @@ def synthesize_voice(text, voice_key, voice_spec, work_dir, idx, mood="jelas"):
             _run_edge_tts(text, v_name, rate_mod, pitch_mod, mp3_path)
             if mp3_path.exists() and mp3_path.stat().st_size > 500:
                 return mp3_path, f"edge-tts:{voice_key}:{mood}"
-        except Exception
+        except Exception:
+            continue
+
+    wav_path = work_dir / f"tts-{idx:02d}.wav"
+    _run_espeak_fallback(text, wav_path)
+    return wav_path, f"espeak-ng:{mood}"
