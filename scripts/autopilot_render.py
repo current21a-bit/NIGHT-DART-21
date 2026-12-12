@@ -60,7 +60,7 @@ def mix_voice_and_bgm(video_in, voice_wav, bgm_wav, dur, out_mp4):
     target_dur = max(0.5, float(dur or probe_duration(voice_wav) or 1.0))
 
     mixed_wav = out_p.with_suffix(".mixed.wav")
-    mix_bgm(voice_wav, bgm_wav, mixed_wav, dur=target_dur, bgm_volume=0.10)
+    mix_bgm(voice_wav, bgm_wav, mixed_wav, dur=target_dur, bgm_volume=0.09)
 
     cmd = [
         "ffmpeg",
@@ -98,42 +98,42 @@ def pan_zoom_still(
     fps,
     out_mp4,
     z_start=1.0,
-    z_end=1.08,
+    z_end=1.06,
     pan_x=0.0,
     pan_y=0.0,
     motion_name="zoom_in",
 ):
     out_p = Path(out_mp4)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    d = max(0.4, float(dur or 1.0))
-    frames = max(6, int(round(d * fps)))
+    d = max(0.5, float(dur or 1.0))
 
-    # Gerak halus via scale + crop dinamis agar tidak bergetar seperti zoompan lama
-    scale_w = int(w * 1.25)
-    scale_h = int(h * 1.25)
+    # Gerak perlahan via scale + crop dinamis agar stabil dan tidak patah
+    scale_w = int(w * 1.2)
+    scale_h = int(h * 1.2)
     max_dx = max(0, (scale_w - w) // 2)
     max_dy = max(0, (scale_h - h) // 2)
 
-    cx = max_dx + int(max_dx * max(-0.8, min(0.8, pan_x)))
-    cy = max_dy + int(max_dy * max(-0.8, min(0.8, pan_y)))
+    cx = max_dx + int(max_dx * max(-0.6, min(0.6, pan_x)))
+    cy = max_dy + int(max_dy * max(-0.6, min(0.6, pan_y)))
 
     if motion_name == "pan_right":
-        x_expr = f"max(0,min({scale_w - w},{max(0, cx - max_dx // 2)} + ({max_dx})*t/{d}))"
+        x_expr = f"max(0,min({scale_w - w},{max(0, cx - max_dx // 3)} + ({max_dx // 2})*t/{d}))"
         y_expr = f"{cy}"
     elif motion_name == "pan_left":
-        x_expr = f"max(0,min({scale_w - w},{min(scale_w - w, cx + max_dx // 2)} - ({max_dx})*t/{d}))"
+        x_expr = f"max(0,min({scale_w - w},{min(scale_w - w, cx + max_dx // 3)} - ({max_dx // 2})*t/{d}))"
         y_expr = f"{cy}"
     else:
         x_expr = f"{max(0, min(scale_w - w, cx - w // 2))}"
         y_expr = f"{max(0, min(scale_h - h, cy - h // 2))}"
 
-    zf = f"if(eq(on,0),{z_start},{z_start}+({z_end - z_start})*on/{max(1, frames - 1)})"
+    fade_out_start = max(0.0, d - 0.25)
     vf = (
         f"scale={w}:{h}:force_original_aspect_ratio=increase,"
         f"crop={w}:{h},setsar=1,"
         f"scale={scale_w}:{scale_h}:flags=lanczos,"
         f"crop={w}:{h}:x='{x_expr}':y='{y_expr}',"
-        f"zoompan=z='{zf}':d=1:s={w}x{h}:fps={fps},setsar=1"
+        f"fps={fps},format=yuv420p,"
+        f"fade=t=in:st=0:d=0.25,fade=t=out:st={fade_out_start}:d=0.25"
     )
 
     cmd = [
@@ -153,8 +153,6 @@ def pan_zoom_still(
         "libx264",
         "-pix_fmt",
         "yuv420p",
-        "-r",
-        str(fps),
         "-movflags",
         "+faststart",
         str(out_p),
@@ -166,12 +164,14 @@ def pan_zoom_still(
 def normalize_video_clip(src_mp4, dur, w, h, fps, dst_mp4):
     dst_p = Path(dst_mp4)
     dst_p.parent.mkdir(parents=True, exist_ok=True)
-    d = max(0.4, float(dur or probe_duration(src_mp4) or 1.0))
+    d = max(0.5, float(dur or probe_duration(src_mp4) or 1.0))
+    fade_out_start = max(0.0, d - 0.25)
 
     vf = (
         f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=#071022,"
-        f"fps={fps},format=yuv420p,setsar=1"
+        f"fps={fps},format=yuv420p,setsar=1,"
+        f"fade=t=in:st=0:d=0.25,fade=t=out:st={fade_out_start}:d=0.25"
     )
     cmd = [
         "ffmpeg",
@@ -219,37 +219,18 @@ def concat_video_list(clip_paths, out_mp4):
         "0",
         "-i",
         str(list_file),
-        "-c",
-        "copy",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
         "-movflags",
         "+faststart",
         str(out_p),
     ]
     try:
         subprocess.run(cmd, check=True)
-    except Exception:
-        re_cmd = [
-            "ffmpeg",
-            "-y",
-            "-v",
-            "error",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(list_file),
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-movflags",
-            "+faststart",
-            str(out_p),
-        ]
-        subprocess.run(re_cmd, check=True)
     finally:
         list_file.unlink(missing_ok=True)
 
@@ -267,7 +248,7 @@ def _fmt_srt_time(sec):
     return f"{hours:02d}:{mins:02d}:{secs:02d},{millis:03d}"
 
 
-def _wrap_caption_chunks(text, max_chars=34):
+def _wrap_caption_chunks(text, max_chars=36):
     words = [w for w in str(text or "").strip().split() if w]
     if not words:
         return [""]
@@ -296,8 +277,8 @@ def build_srt(entries, out_srt):
 
     for start_s, end_s, text in entries or []:
         t0 = max(0.0, float(start_s))
-        t1 = max(t0 + 0.3, float(end_s))
-        chunks = _wrap_caption_chunks(text, max_chars=34)
+        t1 = max(t0 + 0.35, float(end_s))
+        chunks = _wrap_caption_chunks(text, max_chars=36)
         step = (t1 - t0) / max(1, len(chunks))
         for c_i, ch in enumerate(chunks):
             cs = t0 + c_i * step
@@ -323,11 +304,11 @@ def burn_subtitles(in_mp4, srt_path, out_mp4, w=720, h=1280):
 
     escaped = escape_sub_path(srt_p)
     font_size = 11 if h >= w else 10
-    margin_v = int(h * 0.12)
+    margin_v = int(h * 0.14)
     style = (
         f"FontName=DejaVu Sans,FontSize={font_size},PrimaryColour=&H00FFFFFF,"
         f"OutlineColour=&H00090D16,BackColour=&H80000000,BorderStyle=1,"
-        f"Outline=2,Shadow=1,Alignment=2,MarginV={margin_v}"
+        f"Outline=1.5,Shadow=0,Alignment=2,MarginV={margin_v}"
     )
 
     cmd = [
