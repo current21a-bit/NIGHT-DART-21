@@ -90,14 +90,15 @@ jobs:
             espeak-ng \
             fonts-dejavu-core
 
-      - name: Install Python dependencies
+      - name: Install Python dependencies & Playwright Chromium
         run: |
           set -euo pipefail
           python3 -m pip install --upgrade pip
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           fi
-          pip install --upgrade edge-tts
+          pip install --upgrade edge-tts playwright
+          python3 -m playwright install --with-deps chromium
 
       - name: Prepare output directory
         run: |
