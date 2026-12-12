@@ -213,19 +213,25 @@ def _extract_edge_voice(voice_spec):
     return "id-ID-ArdiNeural"
 
 
+def _normalize_prosody(val, default_val):
+    s = str(val or "").strip()
+    if not s:
+        s = default_val
+    if s[0].isdigit():
+        s = f"+{s}"
+    return s
+
+
 def _run_edge_tts(text, voice_name, rate, pitch, out_mp3):
+    clean_rate = _normalize_prosody(rate, "+0%")
+    clean_pitch = _normalize_prosody(pitch, "+0Hz")
     cmd = [
         "edge-tts",
-        "--voice",
-        voice_name,
-        "--rate",
-        rate,
-        "--pitch",
-        pitch,
-        "--text",
-        text,
-        "--write-media",
-        str(out_mp3),
+        f"--voice={voice_name}",
+        f"--rate={clean_rate}",
+        f"--pitch={clean_pitch}",
+        f"--text={text}",
+        f"--write-media={out_mp3}",
     ]
     subprocess.run(cmd, check=True, timeout=45)
 
