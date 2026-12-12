@@ -1,180 +1,356 @@
-import json
+import shutil
 import subprocess
+from pathlib import Path
+
 from autopilot_assets import mix_bgm
 from autopilot_media import escape_sub_path, probe_json
 
 
-def _run(cmd):
-    subprocess.run(cmd, check=True)
-
-
-def _fmt(t):
-    h, ms = divmod(int(round(t * 1000)), 3600000)
-    m, ms = divmod(ms, 60000)
-    s, ms = divmod(ms, 1000)
-    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
-
-
-def _chunk_srt(scenes, clip_durs, xfade=0.25):
-    lines = []
-    cursor = 0.0
-    idx = 1
-    for i, (sc, cdur) in enumerate(zip(scenes, clip_durs)):
-        step = max(0.6, cdur - (xfade if i < len(scenes) - 1 else 0.0))
-        words = sc["vo"].split()
-        chunks = [" ".join(words[j : j + 4]) for j in range(0, len(words), 4)] or [sc["vo"]]
-        per = step / len(chunks)
-        for k, chunk in enumerate(chunks):
-            lines.append(f"{idx}\n{_fmt(cursor + k * per)} --> {_fmt(cursor + (k + 1) * per)}\n{chunk}\n")
-            idx += 1
-        cursor += step
-    return "\n".join(lines)
-
-
-def _publish_pack(ctx):
-    r = ctx["recipe"]
-    hook = ctx["scenes"][0]["vo"]
-    twist = ctx["scenes"][-1]["vo"]
-    tag = f"#{r['preset'].replace('_', '')}"
-    return "\n".join([
-        f"TOPIK: {ctx['topic']} ({ctx.get('episode_tag', 'EP01')})",
-        f"FORMAT: {ctx.get('video_format', 'semua')} | SERI: {r['preset']} | GAYA: {r['visual_style']} | KARAKTER: {r['character']}",
-        "",
-        "[YOUTUBE SHORTS]",
-        f"Judul: {ctx['topic'][:72]}",
-        f"Deskripsi: {hook} {twist}\n#Shorts {tag}",
-        "",
-        "[TIKTOK]",
-        "Target 60+ detik bila mengejar program monetisasi; pakai 8-12+ adegan.",
-        f"Caption: {hook} {tag}",
-        "",
-        "[INSTAGRAM REELS]",
-        f"Caption: {hook}\n\n{twist}\n{tag}",
-        "",
-        "[CEK SEBELUM UPLOAD]",
-        "- Ganti fakta meragukan dan tambah 1 sudut pandang sendiri.",
-        "- Aktifkan label konten AI di platform bila visual tampak realistis.",
-    ]) + "\n"
-
-
-def _write_i2v_kit(base, clips, image_sources, clip_durs, ctx):
-    kit = base / "i2v-kit"
-    kit.mkdir(parents=True, exist_ok=True)
-    shots = []
-    for idx, (sc, cdur, src, clip_path) in enumerate(zip(ctx["scenes"], clip_durs, image_sources, clips), 1):
-        still = base / f"scene-{idx:02d}.png"
-        keyframe = f"scene-{idx:02d}.png"
-        if still.exists():
-            (kit / keyframe).write_bytes(still.read_bytes())
-        else:
-            keyframe = f"scene-{idx:02d}-frame.jpg"
-            _run(["ffmpeg", "-y", "-v", "error", "-i", str(clip_path), "-frames:v", "1", "-q:v", "2", str(kit / keyframe)])
-        shots.append({
-            "scene": idx,
-            "episode": ctx.get("episode_tag") or "EP01",
-            "shot": sc.get("shot", "medium"),
-            "mood": sc.get("mood", "jelas"),
-            "target_seconds": round(cdur, 2),
-            "keyframe": keyframe,
-            "source": src,
-            "i2v_prompt": f"{sc['visual']}, {sc.get('shot', 'medium')} shot, subtle natural motion, keep character consistent, no text",
-            "vo": sc["vo"],
-        })
-    (kit / "shot-list.json").write_text(json.dumps(shots, indent=2, ensure_ascii=False), encoding="utf-8")
-
-
-def _voice_rel_path(base, v):
+def probe_duration(media_path):
+    p = Path(media_path)
+    if not p.exists():
+        return 0.0
     try:
-        return v.relative_to(base).as_posix()
-    except ValueError:
-        return v.resolve().as_posix()
+        info = probe_json(p, show_streams=True)
+        fmt_dur = info.get("format", {}).get("duration")
+        if fmt_dur is not None:
+            val = float(fmt_dur)
+            if val > 0:
+                return val
+        for st in info.get("streams") or []:
+            st_dur = st.get("duration")
+            if st_dur is not None:
+                val = float(st_dur)
+                if val > 0:
+                    return val
+    except Exception:
+        pass
+    return 0.0
 
 
-def mux_and_qc(base, clips, voices, prompt_lines, image_sources, clip_durs, ctx):
-    xfade = 0.25
-    video_path = base / "video.mp4"
-    if len(clips) == 1:
-        _run(["ffmpeg", "-y", "-v", "error", "-i", str(clips[0]), "-c", "copy", str(video_path)])
+def fit_audio_to_duration(src_audio, target_dur, dst_wav):
+    src_p = Path(src_audio)
+    dst_p = Path(dst_wav)
+    dst_p.parent.mkdir(parents=True, exist_ok=True)
+    dur = max(0.5, float(target_dur or 1.0))
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        str(src_p),
+        "-af",
+        f"apad=pad_dur={dur + 0.5},atrim=0:{dur},asetpts=PTS-STARTPTS",
+        "-ar",
+        "44100",
+        "-ac",
+        "1",
+        str(dst_p),
+    ]
+    subprocess.run(cmd, check=True)
+    return dst_p
+
+
+def mix_voice_and_bgm(video_in, voice_wav, bgm_wav, dur, out_mp4):
+    vid_p = Path(video_in)
+    out_p = Path(out_mp4)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    target_dur = max(0.5, float(dur or probe_duration(voice_wav) or 1.0))
+
+    mixed_wav = out_p.with_suffix(".mixed.wav")
+    mix_bgm(voice_wav, bgm_wav, mixed_wav, dur=target_dur, bgm_volume=0.10)
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        str(vid_p),
+        "-i",
+        str(mixed_wav),
+        "-t",
+        str(target_dur),
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+        str(out_p),
+    ]
+    try:
+        subprocess.run(cmd, check=True)
+    finally:
+        mixed_wav.unlink(missing_ok=True)
+    return out_p
+
+
+def pan_zoom_still(
+    img_path,
+    dur,
+    w,
+    h,
+    fps,
+    out_mp4,
+    z_start=1.0,
+    z_end=1.08,
+    pan_x=0.0,
+    pan_y=0.0,
+    motion_name="zoom_in",
+):
+    out_p = Path(out_mp4)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    d = max(0.4, float(dur or 1.0))
+    frames = max(6, int(round(d * fps)))
+
+    # Gerak halus via scale + crop dinamis agar tidak bergetar seperti zoompan lama
+    scale_w = int(w * 1.25)
+    scale_h = int(h * 1.25)
+    max_dx = max(0, (scale_w - w) // 2)
+    max_dy = max(0, (scale_h - h) // 2)
+
+    cx = max_dx + int(max_dx * max(-0.8, min(0.8, pan_x)))
+    cy = max_dy + int(max_dy * max(-0.8, min(0.8, pan_y)))
+
+    if motion_name == "pan_right":
+        x_expr = f"max(0,min({scale_w - w},{max(0, cx - max_dx // 2)} + ({max_dx})*t/{d}))"
+        y_expr = f"{cy}"
+    elif motion_name == "pan_left":
+        x_expr = f"max(0,min({scale_w - w},{min(scale_w - w, cx + max_dx // 2)} - ({max_dx})*t/{d}))"
+        y_expr = f"{cy}"
     else:
-        filters = []
-        cur = "[0:v]"
-        offset = max(0.35, clip_durs[0] - xfade)
-        for idx in range(1, len(clips)):
-            filters.append(f"{cur}[{idx}:v]xfade=transition=fade:duration={xfade}:offset={offset:.3f}[v{idx}]")
-            cur = f"[v{idx}]"
-            offset += max(0.35, clip_durs[idx] - xfade)
-        _run([
-            "ffmpeg", "-y", "-v", "error",
-            *[a for c in clips for a in ("-i", str(c))],
-            "-filter_complex", ";".join(filters),
-            "-map", cur, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video_path),
-        ])
+        x_expr = f"{max(0, min(scale_w - w, cx - w // 2))}"
+        y_expr = f"{max(0, min(scale_h - h, cy - h // 2))}"
 
-    srt_path = base / "subtitles.srt"
-    concat_path = base / "concat-a.txt"
-    voice_path = base / "voice.wav"
-    concat_path.write_text(
-        "".join(f"file '{_voice_rel_path(base, v)}'\n" for v in voices),
-        encoding="utf-8",
+    zf = f"if(eq(on,0),{z_start},{z_start}+({z_end - z_start})*on/{max(1, frames - 1)})"
+    vf = (
+        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+        f"crop={w}:{h},setsar=1,"
+        f"scale={scale_w}:{scale_h}:flags=lanczos,"
+        f"crop={w}:{h}:x='{x_expr}':y='{y_expr}',"
+        f"zoompan=z='{zf}':d=1:s={w}x{h}:fps={fps},setsar=1"
     )
-    srt_path.write_text(_chunk_srt(ctx["scenes"], clip_durs, xfade), encoding="utf-8")
-    (base / "prompts.txt").write_text("\n".join(prompt_lines), encoding="utf-8")
-    if ctx.get("video_format", "semua") in ("episodik", "semua"):
-        _write_i2v_kit(base, clips, image_sources, clip_durs, ctx)
-    (base / "publish-pack.txt").write_text(_publish_pack(ctx), encoding="utf-8")
-    _run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_path), "-c", "copy", str(voice_path)])
 
-    total_dur = max(0.5, float(probe_json(video_path)["format"]["duration"]))
-    mix_audio, bgm_used = mix_bgm(voice_path, base / "voice-mix.wav", total_dur)
-    sub_style = "FontName=DejaVu Sans,FontSize=15,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Shadow=0,Alignment=2,MarginV=28"
-    final_path = base / "final.mp4"
-    _run([
-        "ffmpeg", "-y", "-v", "error",
-        "-i", str(video_path), "-i", str(mix_audio),
-        "-af", f"afade=t=out:st={max(0.0, total_dur - 0.5):.2f}:d=0.5",
-        "-map", "0:v", "-map", "1:a",
-        "-vf", f"subtitles='{escape_sub_path(srt_path)}':force_style='{sub_style}'",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(final_path),
-    ])
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-loop",
+        "1",
+        "-i",
+        str(img_path),
+        "-t",
+        str(d),
+        "-vf",
+        vf,
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-r",
+        str(fps),
+        "-movflags",
+        "+faststart",
+        str(out_p),
+    ]
+    subprocess.run(cmd, check=True)
+    return out_p
 
-    count = len(ctx["scenes"])
-    sheet_path = base / "contact-sheet.jpg"
-    _run([
-        "ffmpeg", "-y", "-v", "error", "-i", str(final_path),
-        "-vf", f"fps={count}/{total_dur:.3f},scale=320:-1,tile={count}x1",
-        "-frames:v", "1", str(sheet_path),
-    ])
 
-    probe = probe_json(final_path, show_streams=True)
-    streams = probe.get("streams", [])
-    v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
-    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    failures = [m for ok, m in [(bool(v_stream), "video stream hilang"), (bool(a_stream), "audio stream hilang")] if not ok]
-    qc = {
-        "video_file": "final.mp4",
-        "video_format": ctx.get("video_format", "semua"),
-        "episode_tag": ctx.get("episode_tag", "EP01"),
-        "recipe": ctx["recipe"],
-        "resolution": f"{v_stream['width']}x{v_stream['height']}" if v_stream else None,
-        "frame_rate": v_stream.get("avg_frame_rate") if v_stream else None,
-        "duration_seconds": probe.get("format", {}).get("duration"),
-        "scene_count": count,
-        "subtitle_burned": True,
-        "bgm": bgm_used,
-        "contact_sheet_status": "PASS" if sheet_path.exists() else "FAIL",
-        "audio_status": "PASS" if a_stream else "NO_AUDIO_TRACK",
-        "gemini_key_present": ctx["gemini_key_present"],
-        "use_ai_images_requested": ctx["use_ai_images"],
-        "script_source": ctx["script_source"],
-        "image_sources": image_sources,
-        "tts_engines": sorted(ctx["tts_engines"]),
-        "last_text_error": ctx["last_text_err"],
-        "last_image_error": ctx["last_image_err"],
-        "failures": failures,
-        "conclusion": "FAIL" if failures else "PASS",
-    }
-    (base / "storyboard.json").write_text(json.dumps({"recipe": ctx["recipe"], "topic": ctx["topic"], "scenes": ctx["scenes"]}, indent=2, ensure_ascii=False), encoding="utf-8")
-    (base / "visual-qc-report.json").write_text(json.dumps(qc, indent=2, ensure_ascii=False), encoding="utf-8")
-    if failures:
-        raise SystemExit("; ".join(failures))
+def normalize_video_clip(src_mp4, dur, w, h, fps, dst_mp4):
+    dst_p = Path(dst_mp4)
+    dst_p.parent.mkdir(parents=True, exist_ok=True)
+    d = max(0.4, float(dur or probe_duration(src_mp4) or 1.0))
+
+    vf = (
+        f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=#071022,"
+        f"fps={fps},format=yuv420p,setsar=1"
+    )
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        str(src_mp4),
+        "-t",
+        str(d),
+        "-vf",
+        vf,
+        "-an",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        str(dst_p),
+    ]
+    subprocess.run(cmd, check=True)
+    return dst_p
+
+
+def concat_video_list(clip_paths, out_mp4):
+    out_p = Path(out_mp4)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    valid = [Path(p) for p in (clip_paths or []) if Path(p).exists()]
+    if not valid:
+        raise RuntimeError("Tidak ada klip video untuk digabungkan")
+
+    list_file = out_p.with_suffix(".txt")
+    lines = [f"file '{p.resolve().as_posix()}'" for p in valid]
+    list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(list_file),
+        "-c",
+        "copy",
+        "-movflags",
+        "+faststart",
+        str(out_p),
+    ]
+    try:
+        subprocess.run(cmd, check=True)
+    except Exception:
+        re_cmd = [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(list_file),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(out_p),
+        ]
+        subprocess.run(re_cmd, check=True)
+    finally:
+        list_file.unlink(missing_ok=True)
+
+    return out_p
+
+
+def _fmt_srt_time(sec):
+    ms = max(0, int(round(float(sec) * 1000.0)))
+    hours = ms // 3_600_000
+    rem = ms % 3_600_000
+    mins = rem // 60_000
+    rem = rem % 60_000
+    secs = rem // 1000
+    millis = rem % 1000
+    return f"{hours:02d}:{mins:02d}:{secs:02d},{millis:03d}"
+
+
+def _wrap_caption_chunks(text, max_chars=34):
+    words = [w for w in str(text or "").strip().split() if w]
+    if not words:
+        return [""]
+    chunks = []
+    cur = []
+    cur_len = 0
+    for w in words:
+        add_len = len(w) + (1 if cur else 0)
+        if cur and cur_len + add_len > max_chars:
+            chunks.append(" ".join(cur))
+            cur = [w]
+            cur_len = len(w)
+        else:
+            cur.append(w)
+            cur_len += add_len
+    if cur:
+        chunks.append(" ".join(cur))
+    return chunks
+
+
+def build_srt(entries, out_srt):
+    out_p = Path(out_srt)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    blocks = []
+    idx_counter = 1
+
+    for start_s, end_s, text in entries or []:
+        t0 = max(0.0, float(start_s))
+        t1 = max(t0 + 0.3, float(end_s))
+        chunks = _wrap_caption_chunks(text, max_chars=34)
+        step = (t1 - t0) / max(1, len(chunks))
+        for c_i, ch in enumerate(chunks):
+            cs = t0 + c_i * step
+            ce = t1 if c_i == len(chunks) - 1 else (t0 + (c_i + 1) * step)
+            blocks.append(
+                f"{idx_counter}\n{_fmt_srt_time(cs)} --> {_fmt_srt_time(ce)}\n{ch}\n"
+            )
+            idx_counter += 1
+
+    out_p.write_text("\n".join(blocks).strip() + "\n", encoding="utf-8")
+    return out_p
+
+
+def burn_subtitles(in_mp4, srt_path, out_mp4, w=720, h=1280):
+    in_p = Path(in_mp4)
+    srt_p = Path(srt_path)
+    out_p = Path(out_mp4)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+
+    if not srt_p.exists() or srt_p.stat().st_size == 0:
+        shutil.copyfile(in_p, out_p)
+        return out_p
+
+    escaped = escape_sub_path(srt_p)
+    font_size = 18 if h >= w else 16
+    margin_v = int(h * 0.14)
+    style = (
+        f"FontName=DejaVu Sans,FontSize={font_size},PrimaryColour=&H00FFFFFF,"
+        f"OutlineColour=&H00090D16,BackColour=&H80000000,BorderStyle=1,"
+        f"Outline=2,Shadow=1,Alignment=2,MarginV={margin_v}"
+    )
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        str(in_p),
+        "-vf",
+        f"subtitles='{escaped}':force_style='{style}'",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+        str(out_p),
+    ]
+    try:
+        subprocess.run(cmd, check=True)
+    except Exception:
+        shutil.copyfile(in_p, out_p)
+    return out_p
