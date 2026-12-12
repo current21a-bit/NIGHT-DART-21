@@ -3,9 +3,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 from autopilot_assets import (
@@ -29,8 +26,6 @@ from autopilot_config import (
     normalize_voice_key,
 )
 from autopilot_media import (
-    escape_sub_path,
-    fit_canvas,
     generate_ai_image,
     probe_json,
     synthesize_voice,
@@ -89,6 +84,8 @@ def _read_err(err):
 
 
 def _call_gemini_text_single_key(model_name, prompt, api_key):
+    import urllib.request
+
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
@@ -143,7 +140,7 @@ def _fallback_scenes(topic, preset_key, style_key, char_key, scene_count, shots_
     scenes = []
     for i in range(scene_count):
         default_mood, default_vo = base_templates[i % len(base_templates)]
-        mood = default_mood if mood_cycle else "jelas"
+        mood = default_mood if moods_cycle else "jelas"
         vo = default_vo if i < len(base_templates) else f"Poin ke-{i + 1} tentang {topic}: detail kecil di sekitar kita sering punya fungsi nyata yang jarang disadari."
         base_vis = (
             f"{style_hint}, {char_hint}, story '{topic}' ({preset_key}), "
@@ -292,7 +289,11 @@ def _parse_ratio_dims(aspect_ratio):
 
 def main():
     parser = argparse.ArgumentParser(description="NIGHT DART 21 Autopilot Engine")
-    parser.add_argument("--topic", required=True)
+    parser.add_argument(
+        "--topic",
+        default="Kenapa lampu minimarket tetap terang tengah malam",
+        help="Topik utama video",
+    )
     parser.add_argument("--preset", default="fakta_unik")
     parser.add_argument("--style", default="animasi_3d")
     parser.add_argument("--character", default="penjaga_toko")
@@ -336,6 +337,7 @@ def main():
     work_dir.mkdir(parents=True, exist_ok=True)
 
     api_key = _collect_gemini_keys()
+    keys = _split_keys(api_key)
     img_url = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){args.image_model}:generateContent"
 
     scenes, script_source, text_err = generate_storyboard(
